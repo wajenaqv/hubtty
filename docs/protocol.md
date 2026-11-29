@@ -87,14 +87,30 @@ Output reports, 250 bytes including the report ID:
 | offset | size | |
 |---|---|---|
 | 0 | 4 | `05 A5 01 0E` (report ID 5, then a fixed header) |
-| 4 | 3 | `01 00 type` |
+| 4 | 1 | message kind |
+| 5 | 1 | transfer number: counts up for each picture sent in pieces, else 0 |
+| 6 | 1 | pieces: 1 = first, 2 = last, 3 = the only one |
 | 7 | 2 | sequence number |
 | 9 | 2 | data length (≤ 237) |
 | 11 | n | data |
 | 248 | 2 | CRC-16/CCITT (poly `0x1021`, init `0xFFFF`) of bytes 1..247 |
 
-### Type 3: status (once a second)
+### Kind 1: status (once a second)
 
 13 bytes: `cpu % u8`, `memory % u8`, `ram_mb u32`, `year u16`, `month u8`, `day u8`, `hour u8`, `minute u8`, `second u8` (local time).
 
-Other types (now playing, audio levels, volume, weather) are not decoded yet.
+### Kind 0x10: playing (once a second)
+
+9 bytes: `state u8` (0 nothing, 1 paused, 2 playing), `position_ms u32`, `length_ms u32`.
+
+### Kind 0x12: a line of text, as a picture
+
+The hub draws no text of its own: each line comes as a picture of 2-bit greys (0 black to 3 full), 4 pixels a byte, the leftmost in the top bits, rows of `ceil(width / 4)` bytes. Line 1 is the title (196 x 28), 2 the artist (196 x 16), 3 a lyric line (320 x 60, hubtty sends none). Each report: `line u8`, `first row u8`, `rows u8`, `width u16`, then the rows (as many as fit in 232 bytes: 4 for a 196-wide line). HM Monitor drew the text at 4x with GDI and averaged each 4 x 4 block.
+
+### Kind 0x11: the cover
+
+100 x 100 RGB565, little-endian (the picture fitted inside, black round it), in 100 reports of `piece number u8`, `1`, 200 bytes.
+
+Title, artist and cover are sent when the song changes; the state every second.
+
+Other kinds, not used by hubtty: 2 system volume (1 byte), 3 (17 bytes, likely the weather), 0x13 audio levels for the spectrum page, 0x20 lyrics.

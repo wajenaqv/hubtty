@@ -24,7 +24,7 @@ const meter = (share, width = 20) => {
 const PAGES = [
   { id: "power", p: 2, name: "Power", sub: "the hub's ports", bg: 1, always: true },
   { id: "anim", p: 4, name: "Animation", sub: "your moving picture" },
-  { id: "player", p: 7, name: "Player", sub: "what's playing (later)", bg: 4 },
+  { id: "player", p: 7, name: "Player", sub: "what's playing", bg: 4 },
   { id: "spectrum", p: 5, name: "Spectrum", sub: "music bars", bg: 8 },
   { id: "clock", p: 3, name: "Clock", sub: "your clock design", bg: 16 },
   { id: "answers", p: 6, name: "Answers", sub: "book of answers" },
@@ -212,7 +212,7 @@ function panel(p) {
   if (p.id === "spectrum") return `<h1>Spectrum</h1><p>Music bars the hub draws itself. They move once hubtty can send the hub your music; not yet.</p>${stand}
     <h2>style</h2>${choice("spectrum_style", SPECTRA.map((s, i) => [String(i + 1), s]), look()?.spectrum_style)}
     ${bgRow(p)}${showRow(p)}${stockNote}<div class="actions">${nowBtn}</div>`;
-  if (p.id === "player") return `<h1>Player</h1><p>What's playing, drawn by the hub. It needs music info hubtty can't send yet, so it stays empty for now.</p>${stand}
+  if (p.id === "player") return `<h1>Player</h1><p>What's playing on this computer (Spotify, a browser, any player Windows knows about): cover, title, artist and how far in. It only goes to the hub, over USB. Switch it off in settings, under "sends the hub".</p>${stand}
     ${bgRow(p)}${showRow(p)}${stockNote}<div class="actions">${nowBtn}</div>`;
   return `<h1>Answers</h1><p>The hub's "book of answers": ask a question, tilt, get an answer.</p>${stand}
     ${showRow(p)}${stockNote}<div class="actions">${nowBtn}</div>`;
@@ -405,6 +405,7 @@ function updateSettings() {
     $('[data-opt="sending"]').setAttribute("aria-pressed", app.sending);
     $('[data-opt="cpu"]').setAttribute("aria-pressed", app.send_cpu);
     $('[data-opt="memory"]').setAttribute("aria-pressed", app.send_memory);
+    $('[data-opt="music"]').setAttribute("aria-pressed", app.send_music);
     $("#log").textContent = app.hub.log.join("\n");
   }
 }

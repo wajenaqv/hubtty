@@ -150,11 +150,25 @@ pub struct Status {
     pub second: u8,
 }
 
-/// A HID report: report ID 5, fixed header, type, sequence, length, data, CRC-16.
-pub fn report(kind: u8, seq: u16, data: &[u8]) -> [u8; REPORT_LEN] {
-    assert!(data.len() <= 237, "report data too long");
+// HID message kinds (byte 4 of a report)
+pub const KIND_STATUS: u8 = 0x01;
+pub const KIND_PLAYING: u8 = 0x10;
+pub const KIND_COVER: u8 = 0x11;
+pub const KIND_TEXT: u8 = 0x12;
+/// Byte 6 of a report: the first and the last piece of a message.
+pub const FIRST: u8 = 1;
+pub const LAST: u8 = 2;
+/// Most data one report carries.
+pub const REPORT_DATA: usize = 237;
+
+/// A HID report: report ID 5 and a fixed header, then the message kind, a
+/// transfer number (counts up per picture sent in pieces, else 0), whether
+/// this is the first and/or last piece, a sequence number, the data length,
+/// the data, and a CRC-16 of bytes 1..247.
+pub fn packet(kind: u8, transfer: u8, piece: u8, seq: u16, data: &[u8]) -> [u8; REPORT_LEN] {
+    assert!(data.len() <= REPORT_DATA, "report data too long");
     let mut r = [0u8; REPORT_LEN];
-    r[..7].copy_from_slice(&[0x05, 0xA5, 0x01, 0x0E, 0x01, 0x00, kind]);
+    r[..7].copy_from_slice(&[0x05, 0xA5, 0x01, 0x0E, kind, transfer, piece]);
     r[7..9].copy_from_slice(&seq.to_le_bytes());
     r[9..11].copy_from_slice(&(data.len() as u16).to_le_bytes());
     r[11..11 + data.len()].copy_from_slice(data);
@@ -163,7 +177,7 @@ pub fn report(kind: u8, seq: u16, data: &[u8]) -> [u8; REPORT_LEN] {
     r
 }
 
-/// The once-a-second status report (type 3), which keeps the watch face page on.
+/// The once-a-second status report, which keeps the watch face page on.
 pub fn status_report(seq: u16, s: &Status) -> [u8; REPORT_LEN] {
     let mut d = [0u8; 13];
     d[0] = s.cpu;
@@ -175,7 +189,77 @@ pub fn status_report(seq: u16, s: &Status) -> [u8; REPORT_LEN] {
     d[10] = s.hour;
     d[11] = s.minute;
     d[12] = s.second;
-    report(3, seq, &d)
+    packet(KIND_STATUS, 0, FIRST | LAST, seq, &d)
+}
+
+/// Whether something plays, for the player page.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PlayState {
+    Nothing = 0,
+    Paused = 1,
+    Playing = 2,
+}
+
+/// The player page's once-a-second message: state, position and length in ms.
+pub fn playing_data(state: PlayState, position_ms: u32, length_ms: u32) -> [u8; 9] {
+    let mut d = [0u8; 9];
+    d[0] = state as u8;
+    d[1..5].copy_from_slice(&position_ms.to_le_bytes());
+    d[5..9].copy_from_slice(&length_ms.to_le_bytes());
+    d
+}
+
+/// Which line of text a picture is for.
+pub const TEXT_TITLE: u8 = 1;
+pub const TEXT_ARTIST: u8 = 2;
+/// The title and artist pictures' sizes (the hub draws them as they come).
+pub const TITLE_SIZE: (usize, usize) = (196, 28);
+pub const ARTIST_SIZE: (usize, usize) = (196, 16);
+
+/// A line of text as a picture of 2-bit greys (0 black .. 3 full), cut into
+/// report data: `[line, first row, rows, width u16, rows of 4 pixels a byte,
+/// leftmost pixel in the top bits]`, each with its first/last flags.
+pub fn text_pieces(line: u8, width: usize, greys: &[u8]) -> Vec<(u8, Vec<u8>)> {
+    let row_bytes = width.div_ceil(4);
+    let rows = greys.len() / width;
+    let mut packed = vec![0u8; row_bytes * rows];
+    for (i, g) in greys.iter().enumerate() {
+        let (y, x) = (i / width, i % width);
+        packed[y * row_bytes + x / 4] |= (g & 3) << ((3 - (x % 4)) * 2);
+    }
+    let per = (232 / row_bytes).max(1);
+    let mut out = Vec::new();
+    let mut first = 0;
+    while first < rows {
+        let n = per.min(rows - first);
+        let mut d = vec![line, first as u8, n as u8];
+        d.extend_from_slice(&(width as u16).to_le_bytes());
+        d.extend_from_slice(&packed[first * row_bytes..(first + n) * row_bytes]);
+        let piece = if first == 0 { FIRST } else { 0 } | if first + n == rows { LAST } else { 0 };
+        out.push((piece, d));
+        first += n;
+    }
+    out
+}
+
+/// The cover's side in pixels; the cover is RGB565, little-endian.
+pub const COVER_SIDE: usize = 100;
+const COVER_PIECE: usize = 200;
+
+/// A 100x100 RGB565 cover cut into report data: `[piece number, 1, 200 bytes]`.
+pub fn cover_pieces(rgb565: &[u8]) -> Vec<(u8, Vec<u8>)> {
+    assert_eq!(rgb565.len(), COVER_SIDE * COVER_SIDE * 2);
+    let count = rgb565.len() / COVER_PIECE;
+    rgb565
+        .chunks(COVER_PIECE)
+        .enumerate()
+        .map(|(i, c)| {
+            let mut d = vec![i as u8, 1];
+            d.extend_from_slice(c);
+            let piece = if i == 0 { FIRST } else { 0 } | if i + 1 == count { LAST } else { 0 };
+            (piece, d)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -226,5 +310,43 @@ mod tests {
         assert_eq!(&r[11..24], &[12, 41, 0x00, 0x7D, 0, 0, 0xEA, 0x07, 11, 29, 19, 42, 7]);
         let crc = crc16(&r[1..248]);
         assert_eq!(u16_at(&r, 248), crc);
+    }
+
+    #[test]
+    fn text_is_packed_four_pixels_a_byte() {
+        // 8 x 2 picture: row 0 = 3,2,1,0, 0,0,0,3; row 1 all 1
+        let mut g = vec![3, 2, 1, 0, 0, 0, 0, 3];
+        g.extend([1u8; 8]);
+        let p = text_pieces(TEXT_TITLE, 8, &g);
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].0, FIRST | LAST);
+        assert_eq!(p[0].1, vec![1, 0, 2, 8, 0, 0b11_10_01_00, 0b00_00_00_11, 0x55, 0x55]);
+    }
+
+    #[test]
+    fn title_takes_seven_pieces() {
+        // 196 wide = 49 bytes a row, 4 rows a piece, 28 rows
+        let p = text_pieces(TEXT_TITLE, TITLE_SIZE.0, &vec![0; TITLE_SIZE.0 * TITLE_SIZE.1]);
+        assert_eq!(p.len(), 7);
+        assert_eq!(p[0].0, FIRST);
+        assert_eq!(p[6].0, LAST);
+        assert_eq!(p[1].1[..3], [1, 4, 4]);
+        assert_eq!(p[1].1.len(), 5 + 4 * 49);
+    }
+
+    #[test]
+    fn cover_takes_a_hundred_pieces() {
+        let p = cover_pieces(&vec![7; COVER_SIDE * COVER_SIDE * 2]);
+        assert_eq!(p.len(), 100);
+        assert_eq!((p[0].0, p[50].0, p[99].0), (FIRST, 0, LAST));
+        assert_eq!(p[99].1[..2], [99, 1]);
+        assert_eq!(p[99].1.len(), 202);
+    }
+
+    #[test]
+    fn playing_layout() {
+        let r = packet(KIND_PLAYING, 0, FIRST | LAST, 9, &playing_data(PlayState::Playing, 61_000, 200_000));
+        assert_eq!(&r[..11], &[0x05, 0xA5, 0x01, 0x0E, 0x10, 0, 3, 9, 0, 9, 0]);
+        assert_eq!(&r[11..20], &[2, 0x48, 0xEE, 0, 0, 0x40, 0x0D, 0x03, 0]);
     }
 }

@@ -1,7 +1,9 @@
 // The HID side: the once-a-second status report (time, CPU, memory) that
-// keeps the hub's watch face page on. This replaces HM Monitor.
+// keeps the hub's watch face page on, and what's playing for its player
+// page. This replaces HM Monitor.
 
-use crate::protocol::{status_report, Status};
+use crate::media;
+use crate::protocol::{self, packet, status_report, PlayState, Status, FIRST, LAST};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,6 +20,8 @@ pub struct Options {
     pub on: AtomicBool,
     pub cpu: AtomicBool,
     pub memory: AtomicBool,
+    /// what's playing, for the player page
+    pub music: AtomicBool,
 }
 
 /// The last report, for the window.
@@ -36,9 +40,9 @@ pub struct Sender {
 }
 
 impl Sender {
-    pub fn start(cpu: bool, memory: bool) -> Sender {
+    pub fn start(cpu: bool, memory: bool, music: bool) -> Sender {
         let s = Sender {
-            options: Arc::new(Options { on: AtomicBool::new(true), cpu: AtomicBool::new(cpu), memory: AtomicBool::new(memory) }),
+            options: Arc::new(Options { on: AtomicBool::new(true), cpu: AtomicBool::new(cpu), memory: AtomicBool::new(memory), music: AtomicBool::new(music) }),
             last: Arc::default(),
         };
         let t = s.clone();
@@ -57,6 +61,7 @@ impl Sender {
         let Ok(mut sys) = sysinfo::System::new() else { return };
         let mut device: Option<hidapi::HidDevice> = None;
         let mut seq: u16 = 0;
+        let mut player = Player::default();
         loop {
             thread::sleep(Duration::from_secs(1));
             if !self.options.on.load(Ordering::Relaxed) {
@@ -66,6 +71,7 @@ impl Sender {
             }
             if device.is_none() {
                 device = open_hub(&mut api);
+                player = Player::default(); // a new connection: send the song again
             }
             let Some(dev) = device.as_ref() else {
                 self.last.lock().unwrap().connected = false;
@@ -97,6 +103,11 @@ impl Sender {
                 self.last.lock().unwrap().connected = false;
                 continue;
             }
+            if self.options.music.load(Ordering::Relaxed) && !player.send(dev, &mut seq) {
+                device = None;
+                self.last.lock().unwrap().connected = false;
+                continue;
+            }
             *self.last.lock().unwrap() = LastSent { connected: true, time: now.format("%H:%M:%S").to_string(), cpu, memory };
         }
     }
@@ -106,4 +117,48 @@ fn open_hub(api: &mut hidapi::HidApi) -> Option<hidapi::HidDevice> {
     api.refresh_devices().ok()?;
     let info = api.device_list().find(|d| d.vendor_id() == VID && d.product_id() == PID && d.usage_page() == USAGE_PAGE)?;
     info.open_device(api).ok()
+}
+
+/// The player page's side: the state every second, the title, artist and
+/// cover when the song changes (and every half minute, in case the hub
+/// missed them).
+#[derive(Default)]
+struct Player {
+    song: Option<(String, String, String)>,
+    transfer: u8,
+    sent_at: Option<std::time::Instant>,
+}
+
+impl Player {
+    /// Sends what's playing; false when the hub stopped answering
+    fn send(&mut self, dev: &hidapi::HidDevice, seq: &mut u16) -> bool {
+        let now = media::now().unwrap_or_default();
+        let mut write = |kind: u8, transfer: u8, piece: u8, data: &[u8]| {
+            let r = packet(kind, transfer, piece, *seq, data);
+            *seq = seq.wrapping_add(1);
+            dev.write(&r).is_ok()
+        };
+        let stale = self.sent_at.is_none_or(|t| t.elapsed().as_secs() >= 30);
+        if self.song.as_ref() != Some(&now.song()) || stale {
+            self.song = Some(now.song());
+            self.sent_at = Some(std::time::Instant::now());
+            for (line, (w, h), size, text) in [(protocol::TEXT_TITLE, protocol::TITLE_SIZE, 21, &now.title), (protocol::TEXT_ARTIST, protocol::ARTIST_SIZE, 12, &now.artist)] {
+                self.transfer = self.transfer.wrapping_add(1);
+                for (piece, data) in protocol::text_pieces(line, w, &media::text(text, w, h, size)) {
+                    if !write(protocol::KIND_TEXT, self.transfer, piece, &data) {
+                        return false;
+                    }
+                }
+            }
+            let cover = if now.state() == PlayState::Nothing { None } else { media::cover() };
+            let cover = cover.unwrap_or_else(|| vec![0; protocol::COVER_SIDE * protocol::COVER_SIDE * 2]);
+            self.transfer = self.transfer.wrapping_add(1);
+            for (piece, data) in protocol::cover_pieces(&cover) {
+                if !write(protocol::KIND_COVER, self.transfer, piece, &data) {
+                    return false;
+                }
+            }
+        }
+        write(protocol::KIND_PLAYING, 0, FIRST | LAST, &protocol::playing_data(now.state(), now.position_ms, now.length_ms))
+    }
 }

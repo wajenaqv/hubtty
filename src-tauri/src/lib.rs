@@ -7,6 +7,7 @@
 
 mod hub;
 mod look;
+mod media;
 mod protocol;
 mod status;
 
@@ -22,11 +23,17 @@ use tauri_plugin_autostart::ManagerExt;
 struct Settings {
     send_cpu: bool,
     send_memory: bool,
+    #[serde(default = "yes")]
+    send_music: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { send_cpu: true, send_memory: true }
+        Settings { send_cpu: true, send_memory: true, send_music: true }
     }
 }
 
@@ -56,6 +63,7 @@ struct AppState {
     sending: bool,
     send_cpu: bool,
     send_memory: bool,
+    send_music: bool,
     autostart: bool,
 }
 
@@ -67,6 +75,7 @@ fn state(app: AppHandle, hub: tauri::State<hub::Hub>, sender: tauri::State<statu
         sending: sender.options.on.load(Ordering::Relaxed),
         send_cpu: sender.options.cpu.load(Ordering::Relaxed),
         send_memory: sender.options.memory.load(Ordering::Relaxed),
+        send_music: sender.options.music.load(Ordering::Relaxed),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
     }
 }
@@ -102,9 +111,10 @@ fn set_option(app: AppHandle, sender: tauri::State<status::Sender>, name: String
         "sending" => sender.options.on.store(on, Ordering::Relaxed),
         "cpu" => sender.options.cpu.store(on, Ordering::Relaxed),
         "memory" => sender.options.memory.store(on, Ordering::Relaxed),
+        "music" => sender.options.music.store(on, Ordering::Relaxed),
         _ => return,
     }
-    save_settings(&app, &Settings { send_cpu: sender.options.cpu.load(Ordering::Relaxed), send_memory: sender.options.memory.load(Ordering::Relaxed) });
+    save_settings(&app, &Settings { send_cpu: sender.options.cpu.load(Ordering::Relaxed), send_memory: sender.options.memory.load(Ordering::Relaxed), send_music: sender.options.music.load(Ordering::Relaxed) });
 }
 
 #[tauri::command]
@@ -218,7 +228,7 @@ pub fn run() {
         .setup(|app| {
             let settings = load_settings(app.handle());
             app.manage(hub::Hub::start());
-            app.manage(status::Sender::start(settings.send_cpu, settings.send_memory));
+            app.manage(status::Sender::start(settings.send_cpu, settings.send_memory, settings.send_music));
             build_tray(app.handle())?;
             // development builds open the window straight away
             #[cfg(debug_assertions)]
