@@ -33,7 +33,7 @@ export function standInCover(title = "") {
   let h = 7;
   for (const ch of title) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   const hues = [[255, 120, 205], [110, 80, 255], [255, 179, 71], [120, 220, 255], [51, 255, 153], [255, 90, 70]];
-  const a = hues[h % hues.length], b = hues[(h >> 3) % hues.length];
+  const a = hues[h % hues.length], b = hues[(h >>> 3) % hues.length];
   const c = new OffscreenCanvas(SIDE, SIDE), g = c.getContext("2d");
   const gr = g.createLinearGradient(0, 0, SIDE, SIDE);
   gr.addColorStop(0, `rgb(${b})`);

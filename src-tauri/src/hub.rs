@@ -700,3 +700,55 @@ pub fn page_name(page: u8) -> &'static str {
         _ => "page",
     }
 }
+
+#[cfg(test)]
+mod live_tests {
+    /// Sends a test watch face and then status reports with chosen numbers,
+    /// to see how the hub draws CPU, memory and the weekday (can they carry
+    /// other things, like which ports are in use?).
+    /// HUBTTY_FACE=path cargo test --lib live_port_test -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn live_port_test() {
+        let path = std::env::var("HUBTTY_FACE").expect("HUBTTY_FACE");
+        let face = std::fs::read(path).unwrap();
+        let hub = super::Hub::start();
+        // status reports from the start, or the hub hides the watch face page
+        let states: &[(u8, u8, u16, u8, u8, &str)] = &[
+            (5, 255, 2026, 12, 2, "A: cpu 5, mem 255, Wednesday"),
+            (1, 0, 2026, 11, 29, "B: cpu 1, mem 0, Sunday"),
+            (100, 42, 2026, 12, 5, "C: cpu 100, mem 42, Saturday"),
+        ];
+        let started = std::time::Instant::now();
+        let sender = std::thread::spawn(move || {
+            let mut api = hidapi::HidApi::new().unwrap();
+            let dev = crate::status::open_hub_for_tests(&mut api).expect("no HID");
+            let mut seq = 0u16;
+            let mut last = usize::MAX;
+            while started.elapsed().as_secs() < 300 {
+                let k = (started.elapsed().as_secs() / 30) as usize % states.len();
+                let (cpu, memory, year, month, day, name) = states[k];
+                if k != last {
+                    println!("{:>4} s  {name}", started.elapsed().as_secs());
+                    last = k;
+                }
+                let s = crate::protocol::Status { cpu, memory, ram_mb: 32768, year, month, day, hour: 12, minute: 34, second: 0 };
+                let _ = dev.write(&crate::protocol::status_report(seq, &s));
+                seq = seq.wrapping_add(1);
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+        });
+        for _ in 0..40 {
+            if hub.snapshot().info.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        println!("connected: {}", hub.snapshot().connected);
+        println!("upload: {:?}", hub.send_face(face));
+        sender.join().unwrap();
+        for l in hub.snapshot().log.iter().rev() {
+            println!("log: {l}");
+        }
+    }
+}

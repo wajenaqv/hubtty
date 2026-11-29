@@ -257,3 +257,28 @@ impl Spectrum {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// How many HID reports a second the hub takes (sends harmless status
+    /// reports): cargo test --lib live_hid_rate -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn live_hid_rate() {
+        let mut api = hidapi::HidApi::new().unwrap();
+        let Some(dev) = super::open_hub(&mut api) else { return println!("no hub") };
+        let s = crate::protocol::Status { cpu: 0, memory: 0, ram_mb: 0, year: 2026, month: 11, day: 30, hour: 0, minute: 0, second: 0 };
+        let t = std::time::Instant::now();
+        let n = 300;
+        for i in 0..n {
+            dev.write(&crate::protocol::status_report(i as u16, &s)).unwrap();
+        }
+        let secs = t.elapsed().as_secs_f64();
+        println!("{n} reports in {secs:.3} s: {:.0} a second ({:.2} ms each)", n as f64 / secs, secs * 1000.0 / n as f64);
+    }
+}
+
+#[cfg(test)]
+pub fn open_hub_for_tests(api: &mut hidapi::HidApi) -> Option<hidapi::HidDevice> {
+    open_hub(api)
+}
