@@ -173,16 +173,19 @@ function panel(p) {
     <p class="note">${face.FACE_TEMPLATES[F.template].note}</p>
     <h2>colour</h2>
     <div>${["#33ff99", "#ffb347", "#9fd8ff", "#ff78cd", "#ffffff"].map((c) => `<button class="sw" data-colour="${c}" style="background:${c}" aria-pressed="${c === F.colour}" title="${c}"></button>`).join("")}<input type="color" id="custom" value="${F.colour}" title="any colour"></div>
+    <h2>time and date</h2>
+    <div class="row"><span>hours</span>${choice("hours", [["24", "24 hours (18:30)"], ["12", "12 hours (6:30 PM)"]], F.hours)}</div>
+    <div class="row"><span>date</span><span><button class="check" data-flag="date">show the date</button></span></div>
     <details id="more"${moreOpen ? " open" : ""}><summary>more options</summary>
       <div class="row"><span>behind it</span>${choice("behind", [["loop", "your animation, dimmed"], ["still", "a still of it"], ["black", "black"]], F.behind)}</div>
       ${digits ? `<div class="row"><span>digits</span>${choice("style", Object.entries(face.STYLES).map(([k, s]) => [k, s.label]), F.style)}</div>` : ""}
+      <div class="row"><span>date looks like</span>${choice("datefmt", [["ymd", "2026-11-29"], ["dmy", "29-11-2026"]], F.date === "dmy" ? "dmy" : "ymd")}</div>
       ${F.template === "clock" ? `
-      <div class="row"><span>hours</span>${choice("hours", [["24", "24 h"], ["12", "12 h"]], F.hours)}</div>
-      <div class="row"><span>under the time</span><span class="choices"><button class="check" data-flag="date">date</button><button class="check" data-flag="weekday">weekday</button><button class="check" data-flag="cpu">cpu</button><button class="check" data-flag="memory">memory</button></span></div>
+      <div class="row"><span>also under the time</span><span class="choices"><button class="check" data-flag="weekday">weekday</button><button class="check" data-flag="cpu">cpu</button><button class="check" data-flag="memory">memory</button></span></div>
       <div class="row"><span>place</span>${choice("place", [["top", "top"], ["centre", "middle"], ["left", "left"]], F.place)}</div>` : ""}
     </details>
     ${showRow(p)}
-    <div class="actions"><button class="btn go" data-send="clock">put this clock on the hub</button>${nowBtn}<span class="note" id="sendnote">takes about a minute · the hub then shows it</span></div>`;
+    <div class="actions"><button class="btn go" data-send="clock">put this clock on the hub</button>${nowBtn}<span class="note" id="sendnote">takes under a minute · the hub then shows it</span></div>`;
   }
   if (p.id === "anim") {
     return `
@@ -223,7 +226,13 @@ function render() {
   $$("[data-key]").forEach((g) => $$(".choice", g).forEach((c) => c.addEventListener("click", async () => {
     const key = g.dataset.key, v = c.dataset.v;
     $$(".choice", g).forEach((o) => o.setAttribute("aria-pressed", o === c));
-    if (key in F && current === "clock") {
+    if (key === "datefmt") {
+      // remembered even while the date is hidden
+      F.dateStyle = v;
+      if (F.date !== "off") F.date = v;
+      saveFace();
+      drawFace();
+    } else if (key in F && current === "clock") {
       F[key] = v;
       saveFace();
       drawFace();
@@ -248,7 +257,7 @@ function render() {
   $("#custom")?.addEventListener("change", (e) => setColour(e.target.value));
   $$("[data-flag]").forEach((b) => b.addEventListener("click", () => {
     const k = b.dataset.flag;
-    if (k === "date") F.date = F.date === "off" ? "ymd" : "off";
+    if (k === "date") F.date = F.date === "off" ? F.dateStyle || "ymd" : "off";
     else F[k] = !F[k];
     saveFace();
     drawFace();

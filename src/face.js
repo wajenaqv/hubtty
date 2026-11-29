@@ -154,10 +154,12 @@ function trim(c, pad = 1) {
   return out;
 }
 
-/** Glyph images for a style at a size that makes "88:88" about `width` wide. */
-export function clockGlyphs(style, colour, width = 300) {
+/** Glyph images for a style at a size that makes the widest time ("88:88",
+ * or "88:88 PM" for 12 hours) about `width` wide. */
+export function clockGlyphs(style, colour, width = 300, twelve = false) {
   const st = STYLES[style];
-  const measure = (px) => ["8", "8", ":", "8", "8"].reduce((w, ch) => w + trim(st.draw(ch, px)).width, 0);
+  const widest = twelve ? "88:88 PM" : "88:88";
+  const measure = (px) => [...widest].reduce((w, ch) => w + (ch === " " ? charWidth(px) * 2 : trim(st.draw(ch, px)).width), 0);
   let px = 10;
   while (px > 3 && measure(px) > width) px -= 0.5;
   const glyphs = {};
@@ -262,11 +264,19 @@ const voltageGlyphs = (colour, px) => textGlyphs("0123456789. V", colour, px);
 const numberGlyphs = (colour, px) => textGlyphs("0123456789% ", colour, px);
 const dateGlyphs = (colour, px) => textGlyphs("0123456789-", colour, px);
 
+// the time in plain text, 24 h ("##:##") or 12 h ("##:## AM")
+const twelve = (face) => face.hours === "12";
+const hoursFormat = (face) => (twelve(face) ? 2 : 0);
+const timeGlyphs = (colour, px) => textGlyphs("0123456789: APM", colour, px);
+const showDate = (face) => face.date !== "off";
+const dateFormat = (face) => (face.date === "dmy" ? 1 : 0);
+
 // ---------- the faces ----------
 
 function statsFace(face) {
   const c = face.colour, d = dim(face.colour), px = 13;
-  const els = [labelEl(">", c, 22, 14, 10), textEl(TYPE.clock, 0, textGlyphs("0123456789:", c, 22), 34, 10), textEl(TYPE.date, 0, dateGlyphs(d, 11), 306, 18, 2)];
+  const els = [labelEl(">", c, 22, 14, 10), textEl(TYPE.clock, hoursFormat(face), timeGlyphs(c, 22), 34, 10)];
+  if (showDate(face)) els.push(textEl(TYPE.date, dateFormat(face), dateGlyphs(d, 11), 306, 18, 2));
   [["cpu", TYPE.cpu, 1], ["mem", TYPE.memory, 1], ["usb", TYPE.voltage, 0]].forEach(([name, type, format], i) => {
     const y = 64 + i * 30;
     const value = textEl(type, format, type === TYPE.voltage ? voltageGlyphs(c, px) : numberGlyphs(c, px), 306, y, 2);
@@ -279,30 +289,40 @@ function statsFace(face) {
 
 function ringsFace(face) {
   const c = face.colour, d = dim(face.colour);
-  return [
+  // between the rings there's ~100 px: a 12-hour time needs smaller digits
+  const els = [
     ringEl(TYPE.cpu, c, 64, 76, 92), labelEl("cpu", d, 11, 64, 128, 1),
     ringEl(TYPE.memory, c, 256, 76, 92), labelEl("mem", d, 11, 256, 128, 1),
-    textEl(TYPE.clock, 0, textGlyphs("0123456789:", c, 24), 160, 56, 1),
-    textEl(TYPE.date, 0, dateGlyphs(d, 10), 160, 90, 1),
+    textEl(TYPE.clock, hoursFormat(face), timeGlyphs(c, twelve(face) ? 15 : 24), 160, twelve(face) ? 62 : 56, 1),
   ];
+  if (showDate(face)) els.push(textEl(TYPE.date, dateFormat(face), dateGlyphs(d, 10), 160, 90, 1));
+  return els;
 }
 
 function powerFace(face) {
   const c = face.colour, d = dim(face.colour);
-  return [
+  const els = [
     labelEl("usb", d, 12, 20, 22),
     textEl(TYPE.voltage, 0, voltageGlyphs(c, 44), 20, 44),
-    textEl(TYPE.clock, 0, textGlyphs("0123456789:", d, 12), 306, 22, 2),
+    textEl(TYPE.clock, hoursFormat(face), timeGlyphs(d, 12), 306, 22, 2),
   ];
+  if (showDate(face)) els.push(textEl(TYPE.date, dateFormat(face), dateGlyphs(d, 11), 306, 40, 2));
+  return els;
 }
 
 function clockStatsFace(face) {
   const c = face.colour, d = dim(face.colour);
-  const g = clockGlyphs(face.style, c, 280);
-  const clock = { type: TYPE.clock, format: 0, images: imagesOf(g) };
+  const g = clockGlyphs(face.style, c, 280, twelve(face));
+  const clock = { type: TYPE.clock, format: hoursFormat(face), images: imagesOf(g) };
   const cs = cellSize(clock);
-  const els = [{ ...clock, x: Math.round((320 - cs.w) / 2), y: 10, w: cs.w, h: cs.h, align: 1, interval: 100, role: 0 }];
-  const y = Math.min(140, 10 + cs.h + 14), px = 12;
+  const els = [{ ...clock, x: Math.round((320 - cs.w) / 2), y: 8, w: cs.w, h: cs.h, align: 1, interval: 100, role: 0 }];
+  let y = 8 + cs.h + 6;
+  if (showDate(face)) {
+    els.push(textEl(TYPE.date, dateFormat(face), dateGlyphs(d, 11), 160, y, 1));
+    y += 20;
+  }
+  y = Math.min(146, y + 4);
+  const px = 12;
   [["cpu", TYPE.cpu, 1, numberGlyphs], ["mem", TYPE.memory, 1, numberGlyphs], ["usb", TYPE.voltage, 0, voltageGlyphs]].forEach(([name, type, format, gl], i) => {
     const x = 18 + i * 100;
     els.push(labelEl(name, d, px, x, y));
@@ -313,8 +333,8 @@ function clockStatsFace(face) {
 
 /** The first face: a clock in a digit style with a line of extras under it. */
 function clockFace(face, els) {
-  const g = clockGlyphs(face.style, face.colour, 300);
-  const clock = { type: TYPE.clock, format: face.hours === "12" ? 2 : 0, images: imagesOf(g) };
+  const g = clockGlyphs(face.style, face.colour, 300, twelve(face));
+  const clock = { type: TYPE.clock, format: hoursFormat(face), images: imagesOf(g) };
   const cs = cellSize(clock);
   const x = face.place === "left" ? 10 : Math.round((320 - cs.w) / 2);
   const y = face.place === "centre" ? Math.round((170 - cs.h) / 2) - 14 : 14;

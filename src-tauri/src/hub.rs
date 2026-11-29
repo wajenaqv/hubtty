@@ -43,6 +43,9 @@ struct GifJob {
     session: u32,
     last_activity: Instant,
     last_keepalive: Instant,
+    /// the 1 ms timer, for as long as the job lives
+    _timer: FineTimer,
+    started: Instant,
 }
 
 #[derive(Default)]
@@ -180,8 +183,21 @@ impl Hub {
         }
     }
 
+    /// After an upload the hub goes back to its Power page by itself, so wait
+    /// for that, then show the new page and ask which page is showing.
+    fn show_after_upload(&self, page: u8) {
+        let hub = self.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(1500));
+            let _ = hub.switch_page(page);
+            thread::sleep(Duration::from_millis(500));
+            hub.send(CMD_PAGE, &[0]);
+        });
+    }
+
     pub fn switch_page(&self, page: u8) -> Result<(), String> {
         if self.send(CMD_PAGE, &[page]) {
+            self.state.lock().unwrap().page = Some(page);
             self.log(format!("show {}", page_name(page)));
             Ok(())
         } else {
@@ -238,8 +254,16 @@ impl Hub {
         let mut buf = [0u8; 4096];
         let mut last_hello = Instant::now();
         loop {
-            // Read what has arrived (at least one byte, which waits for the hub
-            // to say something, up to the 50 ms timeout).
+            // A read returns as soon as the hub sends anything, or after the
+            // timeout. Windows runs one operation at a time on this port, so a
+            // write from another thread (a clock's pieces) waits for the read
+            // in progress: with 50 ms that was 55-180 ms per piece. During an
+            // upload the timeout is 5 ms; idle, 50 ms keeps the thread quiet.
+            // (Writes from this thread, the animation's replies, never wait.)
+            let want_timeout = Duration::from_millis(if uploading() { 5 } else { 50 });
+            if port.timeout() != want_timeout {
+                let _ = port.set_timeout(want_timeout);
+            }
             let waiting = port.bytes_to_read().map_err(|e| Opening::Lost(e.to_string()))? as usize;
             let want = waiting.clamp(1, buf.len());
             match port.read(&mut buf[..want]) {
@@ -344,7 +368,7 @@ impl Hub {
         let total = data.len() as u32;
         {
             let mut s = self.state.lock().unwrap();
-            s.gif = Some(GifJob { data, session, last_activity: Instant::now(), last_keepalive: Instant::now() });
+            s.gif = Some(GifJob { data, session, last_activity: Instant::now(), last_keepalive: Instant::now(), _timer: FineTimer::start(), started: Instant::now() });
             s.progress = Some(Progress { what: "gif".into(), done: 0, total, state: "sending".into() });
         }
         let mut start = Vec::with_capacity(12);
@@ -393,7 +417,12 @@ impl Hub {
                 return;
             }
             if state == 2 && received == total {
-                s.gif = None;
+                if let Some(job) = s.gif.take() {
+                    let secs = job.started.elapsed().as_secs_f32();
+                    drop(s);
+                    self.log(format!("animation: {} KB in {secs:.0} s", total / 1024));
+                    s = self.state.lock().unwrap();
+                }
                 if let Some(p) = s.progress.as_mut() {
                     p.done = total;
                     p.state = "done".into();
@@ -405,8 +434,7 @@ impl Hub {
         };
         if finished {
             self.send(CMD_GIF_DONE, &[]);
-            self.log("GIF sent");
-            let _ = self.switch_page(PAGE_GIF);
+            self.show_after_upload(PAGE_GIF);
         }
     }
 
@@ -447,12 +475,8 @@ impl Hub {
         let (tx, rx): (Sender<[u8; PAYLOAD_LEN]>, Receiver<[u8; PAYLOAD_LEN]>) = channel();
         self.state.lock().unwrap().waiters.push((cmd, tx));
         for _ in 0..4 {
-            let w = Instant::now();
             if !self.send(cmd, payload) {
                 return Err("The hub isn't connected.".into());
-            }
-            if w.elapsed() > Duration::from_millis(15) {
-                self.log(format!("writing command {cmd} took {:?}", w.elapsed()));
             }
             let deadline = Instant::now() + Duration::from_millis(1800);
             loop {
@@ -475,12 +499,13 @@ impl Hub {
         }
         let total = face.len() as u32;
         self.set_progress("face", 0, total, "sending");
+        let timer = FineTimer::start();
         let result = self.send_face_inner(&face, total);
+        drop(timer);
         match &result {
             Ok(()) => {
                 self.set_progress("face", total, total, "done");
-                self.log("watch face sent");
-                let _ = self.switch_page(PAGE_FACE);
+                self.show_after_upload(PAGE_FACE);
             }
             Err(e) => {
                 self.set_progress("face", 0, total, &format!("failed: {e}"));
@@ -510,8 +535,6 @@ impl Hub {
 
         let mut offset = 0usize;
         let started = Instant::now();
-        let mut slowest = Duration::ZERO;
-        let mut pieces = 0u32;
         while offset < face.len() {
             let n = (face.len() - offset).min(240);
             let mut chunk = Vec::with_capacity(10 + n);
@@ -519,17 +542,11 @@ impl Hub {
             chunk.extend_from_slice(&(offset as u32).to_le_bytes());
             chunk.extend_from_slice(&(n as u16).to_le_bytes());
             chunk.extend_from_slice(&face[offset..offset + n]);
-            let t = Instant::now();
             check(self.request(CMD_FACE_CHUNK, &chunk, reply_for(1, (offset + n) as u32))?)?;
-            slowest = slowest.max(t.elapsed());
-            pieces += 1;
             offset += n;
             self.set_progress("face", offset as u32, total, "sending");
-            if pieces % 200 == 0 {
-                let avg = started.elapsed() / pieces;
-                self.log(format!("face: {pieces} pieces, {avg:?} each on average, slowest {slowest:?}"));
-            }
         }
+        self.log(format!("clock: {} KB in {:.0} s", total / 1024, started.elapsed().as_secs_f32()));
         check(self.request(CMD_FACE_FINISH, &token.to_le_bytes(), reply_for(2, total))?)
             .inspect_err(|_| {
                 self.send(CMD_FACE_CANCEL, &token.to_le_bytes());
@@ -538,6 +555,42 @@ impl Hub {
 
     fn set_progress(&self, what: &str, done: u32, total: u32, state: &str) {
         self.state.lock().unwrap().progress = Some(Progress { what: what.into(), done, total, state: state.into() });
+    }
+}
+
+/// While an upload runs, Windows' timer ticks every 1 ms instead of every
+/// 15.6 ms, so the serial thread's short naps really are short and each of
+/// the hub's thousands of requests is answered quickly. Dropping it gives the
+/// timer back (games and media players do the same).
+pub struct FineTimer;
+
+/// How many uploads are running (FineTimers alive); the serial thread
+/// shortens its read timeout while this isn't zero.
+static UPLOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+fn uploading() -> bool {
+    UPLOADS.load(std::sync::atomic::Ordering::Relaxed) > 0
+}
+
+impl FineTimer {
+    pub fn start() -> FineTimer {
+        UPLOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(windows)]
+        // SAFETY: a plain Win32 call with no pointers; paired with timeEndPeriod in drop
+        unsafe {
+            windows_sys::Win32::Media::timeBeginPeriod(1);
+        }
+        FineTimer
+    }
+}
+
+impl Drop for FineTimer {
+    fn drop(&mut self) {
+        UPLOADS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(windows)]
+        // SAFETY: as above; ends the period started in `start`
+        unsafe {
+            windows_sys::Win32::Media::timeEndPeriod(1);
+        }
     }
 }
 
