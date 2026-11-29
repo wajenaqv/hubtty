@@ -1,6 +1,11 @@
-## What's new
+## What's new in 0.1.1
 
-The first release of hubtty: a small, local app for the HM Lab HubX's screen that replaces HM Lab's web tool and HM Monitor.
+- **Much lighter window:** the previews are drawn about ten times a second instead of on every screen refresh, and not at all while the window is minimised (about 1% of a core minimised, was over a whole core).
+- **Install with one line** in PowerShell, without the "Windows protected your PC" warning (below).
+
+## What hubtty does
+
+A small, local app for the HM Lab HubX's screen that replaces HM Lab's web tool and HM Monitor.
 
 - **Clock:** watch faces in terminal-style digit styles (and AfterGlow's big, doom, 3d and flip-dot), the date, weekday, CPU and memory, placed where you like.
 - **Player:** what's playing on this computer (Spotify, browsers, any player Windows knows about), with the cover as characters and the title in JetBrains Mono.
