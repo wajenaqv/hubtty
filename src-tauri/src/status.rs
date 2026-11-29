@@ -31,6 +31,19 @@ pub struct LastSent {
     pub time: String,
     pub cpu: u8,
     pub memory: u8,
+    /// what the player page was last sent (None: nothing playing, or not sending music)
+    pub playing: Option<NowPlaying>,
+}
+
+/// What's playing, for the window.
+#[derive(Clone, Serialize, Default)]
+pub struct NowPlaying {
+    pub title: String,
+    pub artist: String,
+    pub player: String,
+    pub playing: bool,
+    pub position_ms: u32,
+    pub length_ms: u32,
 }
 
 #[derive(Clone)]
@@ -123,7 +136,7 @@ impl Sender {
                 self.last.lock().unwrap().connected = false;
                 continue;
             }
-            *self.last.lock().unwrap() = LastSent { connected: true, time: now.format("%H:%M:%S").to_string(), cpu, memory };
+            *self.last.lock().unwrap() = LastSent { connected: true, time: now.format("%H:%M:%S").to_string(), cpu, memory, playing: if self.options.music.load(Ordering::Relaxed) { player.shown.clone() } else { None } };
         }
     }
 }
@@ -142,12 +155,22 @@ struct Player {
     song: Option<(String, String, String)>,
     transfer: u8,
     sent_at: Option<std::time::Instant>,
+    /// the last song sent, for the window
+    shown: Option<NowPlaying>,
 }
 
 impl Player {
     /// Sends what's playing; false when the hub stopped answering
     fn send(&mut self, dev: &hidapi::HidDevice, seq: &mut u16) -> bool {
         let now = media::now().unwrap_or_default();
+        self.shown = (now.state() != PlayState::Nothing).then(|| NowPlaying {
+            title: now.title.clone(),
+            artist: now.artist.clone(),
+            player: now.player.clone(),
+            playing: now.state() == PlayState::Playing,
+            position_ms: now.position_ms,
+            length_ms: now.length_ms,
+        });
         let mut write = |kind: u8, transfer: u8, piece: u8, data: &[u8]| {
             let r = packet(kind, transfer, piece, *seq, data);
             *seq = seq.wrapping_add(1);

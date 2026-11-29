@@ -354,10 +354,10 @@ function statsFace(face) {
   if (showDate(face)) els.push(textEl(TYPE.date, dateFormat(face), dateGlyphs(d, 11), 306, 18, 2));
   [["cpu", TYPE.cpu, 1], ["mem", TYPE.memory, 1], ["usb", TYPE.voltage, 0]].forEach(([name, type, format], i) => {
     const y = 64 + i * 30;
+    // the label and its number only: a line of dots between them read as a
+    // bar that never moved (the hub can only fill in numbers, not bars)
     const value = textEl(type, format, type === TYPE.voltage ? voltageGlyphs(c, px) : numberGlyphs(c, px), 306, y, 2);
-    // dots from after the label to just before the value
-    const dots = Math.max(0, Math.floor((value.x - 8 - 60) / charWidth(px)));
-    els.push(labelEl(name, d, px, 16, y), labelEl(".".repeat(dots), d, px, 60, y), value);
+    els.push(labelEl(name, d, px, 16, y), value);
   });
   return els;
 }

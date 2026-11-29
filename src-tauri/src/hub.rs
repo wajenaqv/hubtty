@@ -339,13 +339,17 @@ impl Hub {
                 self.send(CMD_CONFIG_READ, &[]);
             }
             CMD_CONFIG => {
-                let had = self.state.lock().unwrap().config.is_some();
+                let copies = |h: &Hub| h.state.lock().unwrap().config_gen;
+                let before = copies(self);
                 self.config_piece(p);
-                // (take the settings out first: logging locks the state too, and an
-                // `if let` on the lock would hold it through the whole block)
-                let now = self.state.lock().unwrap().config.is_some();
-                if !had && now {
-                    self.log("read the hub's settings");
+                // a whole copy arrived: say which pages have the animation behind
+                // them (take the settings out first: logging locks the state too)
+                if copies(self) != before {
+                    let look = self.state.lock().unwrap().config.as_deref().and_then(crate::look::read);
+                    if let Some(l) = look {
+                        let names: Vec<&str> = [(1, "power"), (2, "bit 2"), (4, "player"), (8, "spectrum"), (16, "clock"), (32, "answers")].iter().filter(|(b, _)| l.background & b != 0).map(|(_, n)| *n).collect();
+                        self.log(format!("read the hub's settings · animation behind: {}", if names.is_empty() { "none".to_string() } else { names.join(", ") }));
+                    }
                 }
             }
             CMD_PAGE => {

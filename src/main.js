@@ -9,6 +9,7 @@ import "./style.css";
 import { invoke } from "@tauri-apps/api/core";
 import * as gif from "./gif.js";
 import * as face from "./face.js";
+import * as stock from "./stockpages.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -22,18 +23,21 @@ const meter = (share, width = 20) => {
 // ---------- the hub's pages ----------
 // p = the hub's page number; bg = its bit in "your animation behind it"
 const PAGES = [
-  { id: "power", p: 2, name: "Power", sub: "the hub's ports", bg: 1, always: true },
+  { id: "power", p: 2, name: "Power", sub: "ports and watts", bg: 1, always: true },
   { id: "anim", p: 4, name: "Animation", sub: "your moving picture" },
   { id: "player", p: 7, name: "Player", sub: "what's playing", bg: 4 },
   { id: "spectrum", p: 5, name: "Spectrum", sub: "music bars", bg: 8 },
   { id: "clock", p: 3, name: "Clock", sub: "your clock design", bg: 16 },
   { id: "answers", p: 6, name: "Answers", sub: "book of answers" },
 ];
-const SPECTRA = ["continuous", "vu meter", "bars", "characters", "symmetric"];
+// the hub's spectrum styles, 1..5 (HM's names: continuous, VU meter, bar,
+// character animation, symmetric)
+const SPECTRA = ["continuous", "vu meter", "bars", "character", "symmetric"];
 let current = localStorage.getItem("hubtty:page") || "clock";
 
 // ---------- state from the app ----------
 let app = null;
+const npSeen = { pos: -1, title: "", at: 0 };
 const hub = () => app?.hub;
 const look = () => (hub()?.connected ? hub().look : null);
 async function refresh() {
@@ -42,6 +46,9 @@ async function refresh() {
   } catch {
     app = null;
   }
+  // when the song's position was read, so the preview's bar moves on between reads
+  const np = app?.status?.playing;
+  if (np && (np.position_ms !== npSeen.pos || np.title !== npSeen.title)) Object.assign(npSeen, { pos: np.position_ms, title: np.title, at: performance.now() });
   const h = hub(), conn = !!h?.connected, sending = !!app?.status?.connected;
   const showingNow = PAGES.find((p) => p.p === h?.page);
   $("#status").innerHTML = conn
@@ -167,7 +174,7 @@ const choice = (key, opts, value) => `<span class="choices" data-key="${key}">${
 const showRow = (p) => p.always
   ? `<p class="note">Power is the hub's home page, so it's always on.</p>`
   : `<div class="row"><span>show this page</span><span><button class="check" data-show>include it when I tilt the hub</button></span></div>`;
-const bgRow = (p) => `<div class="row"><span>behind it</span><span><button class="check" data-bg>your animation</button></span></div>
+const bgRow = (p) => `<div class="row"><span>background</span><span><button class="check" data-bg>your animation</button></span></div>
   <p class="note">It shows the animation you put on the hub. Make it "darker" there so the hub's text stays easy to read.</p>`;
 const nowBtn = `<button class="btn" data-now>show it on the hub now</button>`;
 const stockNote = `<p class="note">Changes here go to the hub straight away.</p>`;
@@ -215,17 +222,18 @@ function panel(p) {
     ${showRow(p)}
     <div class="actions"><button class="btn go" data-send="anim">put this animation on the hub</button>${nowBtn}<span class="note" id="sendnote">takes about a minute and a half for a long one</span></div>`;
   }
-  const stand = `<div class="big"><canvas id="big" width="320" height="170"></canvas><div class="cap">drawn by the hub · this is only a stand-in</div></div>`;
-  if (p.id === "power") return `<h1>Power</h1><p>The hub draws this page itself: its ports and power.</p>${stand}
-    <h2>style</h2>${choice("power_style", [["0", "style 1"], ["1", "style 2"]], look()?.power_style)}
-    ${bgRow(p)}${showRow(p)}${stockNote}<div class="actions">${nowBtn}</div>`;
-  if (p.id === "spectrum") return `<h1>Spectrum</h1><p>Music bars the hub draws itself, moving to whatever this computer plays (hubtty listens to the speakers, never the microphone, and keeps nothing). Off in settings, under "sends the hub".</p>${stand}
-    <h2>style</h2>${choice("spectrum_style", SPECTRA.map((s, i) => [String(i + 1), s]), look()?.spectrum_style)}
-    ${bgRow(p)}${showRow(p)}${stockNote}<div class="actions">${nowBtn}</div>`;
-  if (p.id === "player") return `<h1>Player</h1><p>What's playing on this computer (Spotify, a browser, any player Windows knows about): cover, title, artist and how far in. It only goes to the hub, over USB. Switch it off in settings, under "sends the hub".</p>${stand}
-    ${bgRow(p)}${showRow(p)}${stockNote}<div class="actions">${nowBtn}</div>`;
-  return `<h1>Answers</h1><p>The hub's "book of answers": ask a question, tilt, get an answer.</p>${stand}
-    ${showRow(p)}${stockNote}<div class="actions">${nowBtn}</div>`;
+  const stand = (cap) => `<div class="big"><canvas id="big" width="320" height="170"></canvas><div class="cap">${cap}</div></div>`;
+  const onHub = (rows) => `<h2>on the hub</h2>${rows}${stockNote}<div class="actions">${nowBtn}</div>`;
+  if (p.id === "power") return `<h1>Power</h1><p>The hub's ports and how much power each one gives.</p>${stand("close to what the hub draws: the numbers are its own")}
+    <h2>behind it</h2>${bgRow(p)}${onHub(showRow(p))}`;
+  if (p.id === "spectrum") return `<h1>Spectrum</h1><p>Music bars the hub draws itself, moving to whatever this computer plays (hubtty listens to the speakers, never the microphone, and keeps nothing).</p>${stand("drawn by the hub · this is only a stand-in")}
+    <h2>style</h2><div class="row"><span>style</span>${choice("spectrum_style", SPECTRA.map((s, i) => [String(i + 1), s]), look()?.spectrum_style)}</div>
+    <h2>behind it</h2>${bgRow(p)}${onHub(showRow(p))}`;
+  if (p.id === "player") return `<h1>Player</h1><p>What's playing on this computer (Spotify, a browser, any player Windows knows about): cover, title, artist and how far in.</p>${stand("close to what the hub draws, with what's playing now (the hub gets the real cover)")}
+    <h2>playing now</h2><div class="now" id="nowbox"></div><p class="note">What hubtty is sending the hub right now. It only goes to the hub, over USB; switch it off in settings.</p>
+    <h2>behind it</h2>${bgRow(p)}${onHub(showRow(p))}`;
+  return `<h1>Answers</h1><p>The hub's book of answers: ask it a question, tilt it, get an answer.</p>${stand("close to what the hub draws")}
+    ${onHub(showRow(p))}`;
 }
 
 function render() {
@@ -251,14 +259,15 @@ function render() {
       saveFace();
       drawFace();
       if (key === "style") render();
-    } else if (key === "dim") G.dim = +v;
+    } else if (key === "spectrum_style") changeLook((l) => (l.spectrum_style = +v));
+    else if (key === "dim") G.dim = +v;
     else if (key === "fit") {
       G.fit = v;
       if (G.source) {
         await redecode();
         drawFace();
       }
-    } else if (key === "power_style" || key === "spectrum_style") changeLook((l) => (l[key] = +v));
+    }
     updatePanel();
   })));
   $$("[data-digits]").forEach((b) => b.addEventListener("click", () => {
@@ -329,12 +338,21 @@ function updatePanel() {
     bg.disabled = !l;
     bg.setAttribute("aria-pressed", !!(l && l.background & p.bg));
   }
-  for (const key of ["power_style", "spectrum_style"]) {
-    const g = $(`[data-key="${key}"]`);
-    if (g) $$(".choice", g).forEach((c) => {
-      c.disabled = !l;
-      c.setAttribute("aria-pressed", !!l && String(l[key]) === c.dataset.v);
-    });
+  const sg = $('[data-key="spectrum_style"]');
+  if (sg) $$(".choice", sg).forEach((c) => {
+    c.disabled = !l;
+    c.setAttribute("aria-pressed", !!l && String(l.spectrum_style) === c.dataset.v);
+  });
+  const nowbox = $("#nowbox");
+  if (nowbox) {
+    const np = app?.status?.playing;
+    const who = np ? np.player.split("!").pop().replace(/\.exe$/i, "").split(/[\\/]/).pop() : "";
+    const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+    nowbox.innerHTML = !app?.send_music
+      ? `<span>off</span><span>hubtty isn't sending music (settings, "music and sound")</span>`
+      : np
+        ? `<span>title</span><span>${esc(np.title)}</span><span>artist</span><span>${esc(np.artist || "–")}</span><span>from</span><span>${esc(who)} · ${np.playing ? "playing" : "paused"}</span>`
+        : `<span>nothing</span><span>nothing is playing on this computer</span>`;
   }
   $$("[data-flag]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.flag === "date" ? F.date !== "off" : !!F[b.dataset.flag]));
   const now = $("[data-now]");
@@ -409,13 +427,12 @@ function updateSettings() {
   $("#look-wait").textContent = hub()?.connected ? "waiting for the hub's settings…" : "connect the hub to change these";
   $$("[data-look]").forEach((b) => {
     const k = b.dataset.look, v = l?.[k];
-    b.hidden = l && v === null; // this firmware doesn't have it
     b.disabled = !l;
     b.setAttribute("aria-pressed", k === "direction" ? v === 1 : !!v);
   });
-  $("#s-bright").disabled = !l;
-  if (l && document.activeElement !== $("#s-bright")) $("#s-bright").value = l.brightness;
-  $("#s-bright-v").textContent = l ? `${l.brightness}%` : "";
+  // effects this firmware doesn't have
+  $$("[data-has]").forEach((r) => (r.hidden = !!l && l[r.dataset.has] === null));
+  drawBright(l ? (brightPending ?? l.brightness) : null);
   if (app) {
     $("#s-autostart").setAttribute("aria-pressed", app.autostart);
     $('[data-opt="sending"]').setAttribute("aria-pressed", app.sending);
@@ -429,34 +446,65 @@ $$("[data-look]").forEach((b) => b.addEventListener("click", () => {
   const k = b.dataset.look;
   changeLook((l) => (l[k] = k === "direction" ? (l.direction ? 0 : 1) : !l[k]));
 }));
-let brightTimer;
-$("#s-bright").addEventListener("input", (e) => {
-  $("#s-bright-v").textContent = `${e.target.value}%`;
+// brightness as a terminal meter: click along it, or - / +, or the arrow keys
+let brightTimer, brightPending = null;
+function drawBright(v) {
+  const m = $("#s-bright");
+  if (v === null) return (m.innerHTML = `<i>[....................]</i>`);
+  const n = Math.round(v / 5);
+  m.innerHTML = `[${"#".repeat(n)}<i>${".".repeat(20 - n)}</i>] ${String(v).padStart(3)}%`;
+  m.setAttribute("aria-valuenow", v);
+}
+function setBright(v) {
+  if (!look()) return;
+  brightPending = Math.max(5, Math.min(100, Math.round(v / 5) * 5));
+  drawBright(brightPending);
   clearTimeout(brightTimer);
-  brightTimer = setTimeout(() => changeLook((l) => (l.brightness = +e.target.value)), 300);
+  brightTimer = setTimeout(async () => {
+    const want = brightPending;
+    await changeLook((l) => (l.brightness = want));
+    if (brightPending === want) brightPending = null;
+  }, 300);
+}
+const brightNow = () => brightPending ?? look()?.brightness ?? 50;
+$("#s-bright").addEventListener("click", (e) => {
+  // the 20 marks sit between the brackets: one character in from each end
+  const r = e.currentTarget.getBoundingClientRect(), cw = r.width / 27;
+  setBright(((e.clientX - r.left - cw) / (20 * cw)) * 100 + 2.5);
 });
+$("#s-bright").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowRight" || e.key === "ArrowUp") setBright(brightNow() + 5);
+  if (e.key === "ArrowLeft" || e.key === "ArrowDown") setBright(brightNow() - 5);
+});
+$("#s-dimmer").addEventListener("click", () => setBright(brightNow() - 10));
+$("#s-brighter").addEventListener("click", () => setBright(brightNow() + 10));
 $("#s-autostart").addEventListener("click", (e) => call("set_autostart", { on: e.target.getAttribute("aria-pressed") !== "true" }).then(refresh));
 $$("[data-opt]").forEach((b) => b.addEventListener("click", () => call("set_option", { name: b.dataset.opt, on: b.getAttribute("aria-pressed") !== "true" }).then(refresh)));
 
 // ---------- drawing ----------
 /** A page the hub draws itself: only what's behind it is ours. */
-function drawStock(g, p, step) {
+function drawStock(g, p, step, ms) {
   const l = look();
   const frames = animFrames();
   if (p.bg && l && l.background & p.bg && frames.length) g.putImageData(frames[step % frames.length], 0, 0);
   else {
-    g.fillStyle = "#03080d";
+    g.fillStyle = "#000";
     g.fillRect(0, 0, 320, 170);
   }
-  g.textAlign = "center";
-  g.font = '700 20px "JetBrains Mono", monospace';
-  g.fillStyle = "rgba(255,255,255,.85)";
-  const style = p.id === "power" && l ? ` · style ${l.power_style + 1}` : p.id === "spectrum" && l ? ` · ${SPECTRA[l.spectrum_style - 1] || ""}` : "";
-  g.fillText(p.name.toLowerCase() + style, 160, 82);
-  g.font = '500 13px "JetBrains Mono", monospace';
-  g.fillStyle = "rgba(255,255,255,.55)";
-  g.fillText("drawn by the hub", 160, 106);
-  g.textAlign = "start";
+  if (p.id === "power") stock.power(g, ms);
+  else if (p.id === "spectrum") {
+    // left as the hub's own: a stand-in, not a drawing of ours
+    g.textAlign = "center";
+    g.font = '700 20px "JetBrains Mono", monospace';
+    g.fillStyle = "rgba(255,255,255,.85)";
+    g.fillText(`spectrum · ${SPECTRA[(l?.spectrum_style ?? 3) - 1] || ""}`, 160, 82);
+    g.font = '500 13px "JetBrains Mono", monospace';
+    g.fillStyle = "rgba(255,255,255,.55)";
+    g.fillText("drawn by the hub", 160, 106);
+    g.textAlign = "start";
+  }
+  else if (p.id === "player") stock.player(g, ms, app?.send_music ? app?.status?.playing : null, npSeen.at);
+  else stock.answers(g);
 }
 function drawPage(g, p, ms) {
   const animStep = Math.floor(ms / Math.max(40, G.interval)), faceStep = Math.floor(ms / 160);
@@ -473,7 +521,7 @@ function drawPage(g, p, ms) {
     g.textAlign = "start";
     return;
   }
-  drawStock(g, p, animStep);
+  drawStock(g, p, animStep, ms);
 }
 function frame(ms) {
   for (const p of PAGES) drawPage(p.el.querySelector("canvas").getContext("2d"), p, ms);
