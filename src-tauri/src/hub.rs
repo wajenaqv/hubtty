@@ -214,7 +214,10 @@ impl Hub {
             }
             CMD_GIF_DATA => self.gif_data_request(u32_at(p, 0) as usize, u16_at(p, 4) as usize),
             CMD_GIF_STATUS => self.gif_status(p[0], u32_at(p, 1), u32_at(p, 5), u32_at(p, 9)),
-            _ => {}
+            // the face upload's replies are handled by its waiters below; 21 is
+            // the hub saying whether it hears our HID reports (and their version)
+            CMD_FACE_QUERY | CMD_FACE_BEGIN | CMD_FACE_CHUNK | CMD_FACE_FINISH | CMD_PC_STATUS => {}
+            other => self.log(format!("the hub sent command {other}: {:02X?}", &p[..12])),
         }
         // hand a copy to anyone waiting for this command
         let mut s = self.state.lock().unwrap();
@@ -264,8 +267,16 @@ impl Hub {
             let mut s = self.state.lock().unwrap();
             let Some(job) = s.gif.as_mut() else { return };
             if len == 0 || len > PAYLOAD_LEN - 6 || addr + len > job.data.len() {
+                drop(s);
+                self.log(format!("the hub asked for GIF bytes {addr}+{len}, which don't exist"));
                 return;
             }
+            if addr == 0 {
+                drop(s);
+                self.log(format!("the hub started pulling the GIF ({len} bytes a piece)"));
+                s = self.state.lock().unwrap();
+            }
+            let Some(job) = s.gif.as_mut() else { return };
             job.last_activity = Instant::now();
             let mut r = Vec::with_capacity(6 + len);
             r.extend_from_slice(&(addr as u32).to_le_bytes());

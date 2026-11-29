@@ -28,6 +28,7 @@ Every message, both ways, is exactly 253 bytes:
 |---|---|---|
 | 17 | → hub | hello, empty |
 | 17 | ← hub | `hw_id u32`, `fw_version u32`, `flash_bytes u32`, `state u8`, `max_gif_frames u16` |
+| 21 | ← hub | HID status seen: `state u8`, `detected_version u8`, `required_version u8`, `hid_protocol u8` (e.g. `01 0E 0E 01` once status reports arrive) |
 | 22 | → hub | switch page: `[page]`, 2 power, 3 watch face, 4 GIF, 5 spectrum, 6 answers, 7 player (0 = report current) |
 | 49 | → hub | GIF start: `frames u16`, `interval_ms u16`, `bytes u32`, `session u32` |
 | 50 | ← hub | GIF data request: `addr u32`, `len u16` |
@@ -46,7 +47,7 @@ A request that gets no reply is sent again after 1.8 s, up to 4 times.
 
 ### GIF data
 
-Raw frames, 320 × 170 pixels each, RGB565 little-endian, top to bottom, frame after frame (108,800 bytes a frame). No compression. The hub pulls the bytes it wants with command 50.
+Raw frames, 320 × 170 pixels each, RGB565 little-endian, top to bottom, frame after frame (108,800 bytes a frame). No compression. The hub pulls the bytes it wants with command 50, 244 at a time, about 100 KB a second (90 frames take about 95 s), and reports its progress with 54 every 5 s; state 2 with every byte received means done.
 
 ### Watch face file (`HMFACE1`)
 
