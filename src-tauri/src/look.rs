@@ -97,8 +97,13 @@ pub fn apply(cfg: &mut [u8], look: &Look) -> Result<(), String> {
     cfg[GLITCH] = look.glitch as u8;
     cfg[m - 2] = look.power_style.min(1);
     cfg[m - 1] = look.tilt as u8;
-    // power (page 2) is the hub's home page and always stays on
-    cfg[m + 1] = (look.pages & 0b1111_1100) | (1 << 2);
+    // Power (page 2) can be off: the web tool never allows it, but the hub
+    // takes it (tried 2026-11-30), for hubtty's own power face in its place.
+    // With no page at all the hub would have nothing to show, so then Power.
+    cfg[m + 1] = look.pages & 0b1111_1100;
+    if cfg[m + 1] == 0 {
+        cfg[m + 1] = 1 << 2;
+    }
     if let (Some(on), Some(_)) = (look.parallax, before.parallax) {
         cfg[m + 8] = if on { PARALLAX_ON } else { PARALLAX_OFF };
     }
@@ -165,5 +170,14 @@ mod tests {
         assert_eq!(got.pages, 1 << 2);
         assert_eq!(got.brightness, 100);
         assert_eq!(got.spectrum_style, 5);
+    }
+
+    #[test]
+    fn power_can_be_off() {
+        let mut cfg = sample();
+        let mut l = read(&cfg).unwrap();
+        l.pages = (1 << 3) | (1 << 4);
+        apply(&mut cfg, &l).unwrap();
+        assert_eq!(read(&cfg).unwrap().pages, (1 << 3) | (1 << 4));
     }
 }

@@ -28,7 +28,7 @@ const meter = (share, width = 20) => {
 // ---------- the hub's pages ----------
 // p = the hub's page number; bg = its bit in "your animation behind it"
 const PAGES = [
-  { id: "power", p: 2, name: "Power", sub: "ports and watts", bg: 1, always: true },
+  { id: "power", p: 2, name: "Power", sub: "ports and watts", bg: 1 },
   { id: "anim", p: 4, name: "Animation", sub: "your moving picture" },
   { id: "player", p: 7, name: "Player", sub: "what's playing", bg: 4 },
   { id: "spectrum", p: 5, name: "Spectrum", sub: "music bars", bg: 8 },
@@ -66,13 +66,15 @@ async function refresh() {
   for (const p of PAGES) {
     const on = isOn(p);
     p.el.classList.toggle("off", !on);
-    p.el.querySelector(".state").innerHTML = (p.always ? "always on" : on ? p.sub : "off") + (h?.page === p.p ? ' · <span class="live">on screen</span>' : "");
+    p.el.querySelector(".state").innerHTML = (p.id === "power" && ownPower() ? "hubtty's circuit" : on ? p.sub : "off") + (h?.page === p.p ? ' · <span class="live">on screen</span>' : "");
   }
   updatePanel();
   updateSettings();
 }
 setInterval(refresh, 700);
 const isOn = (p) => p.always || !look() || !!(look().pages & (1 << p.p));
+/** hubtty's power face stands in for the hub's own Power page (which is off) */
+const ownPower = () => !!look() && !(look().pages & (1 << 2)) && F.template === "power";
 
 /** Changes the hub's look and sends it straight away. */
 async function changeLook(edit) {
@@ -230,13 +232,22 @@ function panel(p) {
   }
   const stand = (cap) => `<div class="big"><canvas id="big" width="320" height="170"></canvas><div class="cap">${cap}</div></div>`;
   const onHub = (rows) => `<h2>on the hub</h2>${rows}${stockNote}<div class="actions">${nowBtn}</div>`;
-  if (p.id === "power") return `<h1>Power</h1><p>The hub's ports and how much power each one gives.</p>${stand("close to what the hub draws: the numbers are its own")}
+  if (p.id === "power") {
+    const which = `<div class="row"><span>power page</span><span class="choices"><button class="choice" data-power="own" aria-pressed="${ownPower()}">hubtty's circuit</button><button class="choice" data-power="stock" aria-pressed="${!ownPower()}">the hub's own</button></span></div>`;
+    if (ownPower()) return `<h1>Power</h1><p>hubtty's power page: a circuit board with the live USB voltage, and a pad at each port that lights while something is plugged in.</p>
+    <div class="big"><canvas id="ownpower" width="320" height="170"></canvas><div class="cap">live: the pads follow what's plugged in</div></div>
+    <p class="note" id="portsline">${portsLine()}</p>
+    ${which}
+    <p class="note">It takes the watch face's place, so there's no clock while it's on, and the hub's own Power page is switched off. The hub only shows it while hubtty is running; with hubtty closed the hub shows your animation. The hub doesn't say how much power each port gives, so this shows which ports are in use instead, from what Windows sees.</p>
+    <div class="actions"><button class="btn" data-send-power>send it to the hub again</button><span class="note" id="sendnote"></span></div>`;
+    return `<h1>Power</h1><p>The hub's ports and how much power each one gives.</p>${stand("close to what the hub draws: the numbers are its own")}
+    ${which}
     <h2>behind it</h2>${bgRow(p)}${onHub(showRow(p))}
-    <h2>hubtty's own power page</h2>
+    <h2>hubtty's circuit instead</h2>
     <div class="big"><canvas id="ownpower" width="320" height="170"></canvas><div class="cap">a circuit board with the live voltage; a pad lights at each port in use</div></div>
     <p class="note" id="portsline">${portsLine()}</p>
-    <p class="note">It goes in the watch face slot, so it takes the clock's place (tilt the hub to reach it). The hub doesn't say how much power each port gives, so it shows which ports are in use instead, from what Windows sees.</p>
-    <div class="actions"><button class="btn go" data-send-power>put hubtty's power page on the hub</button><span class="note" id="sendnote">takes a few seconds</span></div>`;
+    <p class="note">It takes the watch face's place (no clock while it's on) and switches the hub's own Power page off.</p>`;
+  }
   if (p.id === "spectrum") return `<h1>Spectrum</h1><p>Music bars the hub draws itself, moving to whatever this computer plays (hubtty listens to the speakers, never the microphone, and keeps nothing).</p>${stand("drawn by the hub · this is only a stand-in")}
     <h2>style</h2><div class="row"><span>style</span>${choice("spectrum_style", SPECTRA.map((s, i) => [String(i + 1), s]), look()?.spectrum_style)}</div>
     <h2>behind it</h2>${bgRow(p)}${onHub(showRow(p))}`;
@@ -309,6 +320,7 @@ function render() {
     render();
   }));
   $("[data-send-power]")?.addEventListener("click", sendPower);
+  $$("[data-power]").forEach((b) => b.addEventListener("click", () => usePower(b.dataset.power === "own")));
   $$("[data-design]").forEach((b) => b.addEventListener("click", () => {
     F.template = b.dataset.design;
     saveFace();
@@ -441,6 +453,16 @@ async function sendPower() {
   return sendClock();
 }
 
+/** Picks the power page: hubtty's circuit (sends the face, switches the hub's
+ * own Power page off and keeps the watch face page on) or the hub's own. */
+async function usePower(own) {
+  if (own) {
+    await sendPower();
+    await changeLook((l) => (l.pages = (l.pages & ~(1 << 2)) | (1 << 3)));
+  } else await changeLook((l) => (l.pages |= 1 << 2));
+  render();
+}
+
 /** What's in each of the hub's ports, in words, for the Power page. */
 function portsLine() {
   const p = app?.status?.ports;
@@ -542,7 +564,10 @@ function drawStock(g, p, step, ms, dressed) {
     g.fillStyle = "#000";
     g.fillRect(0, 0, 320, 170);
   }
-  if (p.id === "power") stock.power(g, ms);
+  if (p.id === "power") {
+    if (ownPower()) face.preview(g, designEls.power || [], new Date(), 0);
+    else stock.power(g, ms);
+  }
   else if (p.id === "spectrum") {
     // left as the hub's own: a stand-in, not a drawing of ours
     g.textAlign = "center";

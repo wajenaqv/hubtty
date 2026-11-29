@@ -254,6 +254,32 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// With hubtty's power face in place of the hub's own Power page, the hub
+/// has no face to show until hubtty is sending again (after a restart, or
+/// the hub being plugged in): so each time it connects, show the face.
+fn show_own_power(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut was = false;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let hub = app.state::<hub::Hub>();
+            let snap = hub.snapshot();
+            let now = snap.connected && snap.look.is_some();
+            if now && !was {
+                let ours = app.state::<status::Sender>().options.ports_face.load(Ordering::Relaxed);
+                let stock_off = snap.look.is_some_and(|l| l.pages & (1 << protocol::PAGE_POWER) == 0);
+                if ours && stock_off {
+                    // the hub shows faces only once the status reports are coming
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    let _ = hub.switch_page(protocol::PAGE_FACE);
+                }
+            }
+            was = now;
+        }
+    });
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_window(app)))
@@ -264,6 +290,7 @@ pub fn run() {
             app.manage(hub::Hub::start());
             app.manage(status::Sender::start(settings.send_cpu, settings.send_memory, settings.send_music, settings.ports_face, settings.player_look));
             build_tray(app.handle())?;
+            show_own_power(app.handle());
             // development builds open the window straight away
             #[cfg(debug_assertions)]
             show_window(app.handle());

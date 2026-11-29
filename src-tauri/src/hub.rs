@@ -703,6 +703,43 @@ pub fn page_name(page: u8) -> &'static str {
 
 #[cfg(test)]
 mod live_tests {
+    /// Turns the hub's own Power page off in the pages tilting visits (the
+    /// web tool never does), shows the watch face, and watches which page the
+    /// hub is on for a few minutes, with the power face's ports being sent:
+    /// cargo test --lib live_hide_power -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn live_hide_power() {
+        let _sender = crate::status::Sender::start(true, true, false, true, Default::default());
+        let hub = super::Hub::start();
+        for _ in 0..40 {
+            if hub.snapshot().look.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        println!("pages before: {:08b}", hub.snapshot().look.map(|l| l.pages).unwrap_or(0));
+        let r = hub.change_config("power page off", |cfg| {
+            let m = crate::look::find_marker(cfg).ok_or("no pages")?;
+            cfg[m + 1] = (cfg[m + 1] & !(1 << 2)) | (1 << 3);
+            Ok(())
+        });
+        println!("change: {r:?}");
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        println!("pages after: {:08b}", hub.snapshot().look.map(|l| l.pages).unwrap_or(0));
+        println!("show face: {:?}", hub.switch_page(super::PAGE_FACE));
+        let mut last = None;
+        for _ in 0..180 {
+            hub.send(super::CMD_PAGE, &[0]);
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let page = hub.snapshot().page;
+            if page != last {
+                println!("on page {:?}", page.map(super::page_name));
+                last = page;
+            }
+        }
+    }
+
     /// Puts a face on the hub and runs hubtty's own sender with the power
     /// face's port mode on for a few minutes, like the app would:
     /// HUBTTY_FACE=path cargo test --lib live_power_face -- --ignored --nocapture
