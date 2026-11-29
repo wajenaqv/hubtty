@@ -1,5 +1,7 @@
-// hubtty's window. The hub itself is driven from Rust (src-tauri); this page
-// shows its state, builds GIFs and watch faces, and hands them over.
+// hubtty's window: one screen built around the hub. The hub's pages are
+// listed on the left in the order tilting goes through them; the chosen page
+// is shown big with only its own options and one button. The hub itself is
+// driven from Rust (src-tauri).
 
 import "@fontsource/jetbrains-mono/500.css";
 import "@fontsource/jetbrains-mono/700.css";
@@ -12,271 +14,442 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const inApp = "__TAURI_INTERNALS__" in window;
 const call = (cmd, args, opts) => (inApp ? invoke(cmd, args, opts) : Promise.reject(new Error("open this in the hubtty app")));
-
-// ---------- pages ----------
-function go(name) {
-  $$("nav [data-go]").forEach((b) => (b.dataset.go === name ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
-  $$("section[data-page]").forEach((s) => (s.hidden = s.dataset.page !== name));
-  history.replaceState(null, "", "#" + name);
-}
-$$("nav [data-go]").forEach((b) => b.addEventListener("click", () => go(b.dataset.go)));
-if (location.hash) go(location.hash.slice(1));
-
-/** Radio-like groups of (•) choices. */
-function choices(el, value, onPick) {
-  const set = (v) => $$(".choice", el).forEach((c) => c.setAttribute("aria-pressed", c.dataset.v === v || c.dataset.c === v));
-  set(value);
-  $$(".choice", el).forEach((c) => c.addEventListener("click", () => {
-    set(c.dataset.v ?? c.dataset.c);
-    onPick(c.dataset.v ?? c.dataset.c);
-  }));
-  return set;
-}
-const meter = (share, width = 30) => {
+const meter = (share, width = 20) => {
   const n = Math.max(0, Math.min(width, Math.round(share * width)));
   return `[${"#".repeat(n)}${".".repeat(width - n)}]`;
 };
 
+// ---------- the hub's pages ----------
+// p = the hub's page number; bg = its bit in "your animation behind it"
+const PAGES = [
+  { id: "power", p: 2, name: "Power", sub: "the hub's ports", bg: 1, always: true },
+  { id: "anim", p: 4, name: "Animation", sub: "your moving picture" },
+  { id: "player", p: 7, name: "Player", sub: "what's playing (later)", bg: 4 },
+  { id: "spectrum", p: 5, name: "Spectrum", sub: "music bars", bg: 8 },
+  { id: "clock", p: 3, name: "Clock", sub: "your clock design", bg: 16 },
+  { id: "answers", p: 6, name: "Answers", sub: "book of answers" },
+];
+const SPECTRA = ["continuous", "vu meter", "bars", "characters", "symmetric"];
+let current = localStorage.getItem("hubtty:page") || "clock";
+
 // ---------- state from the app ----------
 let app = null;
+const hub = () => app?.hub;
+const look = () => (hub()?.connected ? hub().look : null);
 async function refresh() {
   try {
     app = await call("state");
   } catch {
     app = null;
   }
-  const hub = app?.hub;
-  const conn = !!hub?.connected;
-  const sending = !!app?.status?.connected;
-  $("#nav-conn").textContent = conn ? `HM HubX on ${hub.port}` : "looking for the hub…";
-  $("#nav-conn").classList.toggle("off", !conn);
-  $("#nav-time").textContent = sending ? "sending time" : "not sending time";
-  $("#nav-time").classList.toggle("off", !sending);
-  $("#dev-conn").textContent = conn ? `HM HubX · serial ${hub.port} · HID ${sending ? "yes" : "no"}` : "no";
-  $("#dev-conn").classList.toggle("off", !conn);
-  $("#dev-fw").textContent = hub?.info ? `0x${hub.info.firmware.toString(16)} · flash ${hub.info.flash_mb} MB · up to ${hub.info.max_gif_frames} GIF frames` : "–";
-  $("#dev-time").textContent = sending ? `sent every second · ${app.status.time} · cpu ${app.status.cpu}% · mem ${app.status.memory}%` : app?.sending ? "waiting for the hub" : "off (settings)";
-  $("#dev-time").classList.toggle("off", !sending);
-  // pages: the current one marked, the unavailable ones dimmed
-  for (const b of $$("#pages .page")) {
-    const p = +b.dataset.p;
-    b.setAttribute("aria-pressed", hub?.page === p);
-    b.disabled = !conn || (hub?.available_pages && !(hub.available_pages & (1 << p)));
+  const h = hub(), conn = !!h?.connected, sending = !!app?.status?.connected;
+  const showingNow = PAGES.find((p) => p.p === h?.page);
+  $("#status").innerHTML = conn
+    ? `<b>HubX connected</b> · ${sending ? "sending the time" : '<span class="warn">not sending the time</span>'}${showingNow ? ` · showing: ${showingNow.name.toLowerCase()}` : ""}`
+    : "looking for the hub…";
+  $("#status").classList.toggle("off", !conn);
+  for (const p of PAGES) {
+    const on = isOn(p);
+    p.el.classList.toggle("off", !on);
+    p.el.querySelector(".state").innerHTML = (p.always ? "always on" : on ? p.sub : "off") + (h?.page === p.p ? ' · <span class="live">on screen</span>' : "");
   }
-  // uploads
-  const pr = hub?.progress;
-  if (pr) {
-    const el = pr.what === "gif" ? $("#gif-status") : $("#face-status");
-    el.textContent = pr.state === "sending" ? `${meter(pr.total ? pr.done / pr.total : 0)} ${pr.total ? Math.floor((100 * pr.done) / pr.total) : 0}%` : pr.state === "done" ? "sent · the hub is showing it" : pr.state;
-  }
-  if (hub?.info) $("#gif-frames").max = hub.info.max_gif_frames || 100;
-  // settings
-  if (app) {
-    $("#set-autostart").setAttribute("aria-pressed", app.autostart);
-    $('[data-opt="sending"]').setAttribute("aria-pressed", app.sending);
-    $('[data-opt="cpu"]').setAttribute("aria-pressed", app.send_cpu);
-    $('[data-opt="memory"]').setAttribute("aria-pressed", app.send_memory);
-    const known = hub.enabled_pages != null;
-    $("#hub-pages-note").textContent = !conn ? "connect the hub" : known ? "" : "reading the hub's settings…";
-    $$("[data-hp]").forEach((b) => {
-      b.disabled = !known;
-      if (known) b.setAttribute("aria-pressed", !!(hub.enabled_pages & (1 << +b.dataset.hp)));
-    });
-    $("#log").textContent = hub.log.join("\n");
-  }
+  updatePanel();
+  updateSettings();
 }
 setInterval(refresh, 700);
-refresh();
+const isOn = (p) => p.always || !look() || !!(look().pages & (1 << p.p));
 
-$$("#pages .page").forEach((b) => b.addEventListener("click", () => call("show_page", { page: +b.dataset.p }).then(refresh, () => {})));
-$$("[data-hp]").forEach((b) => b.addEventListener("click", () => {
-  if (b.disabled || app?.hub?.enabled_pages == null) return;
-  const mask = app.hub.enabled_pages ^ (1 << +b.dataset.hp);
-  call("set_hub_pages", { mask }).then(refresh, (e) => ($("#hub-pages-note").textContent = String(e)));
-}));
-$("#set-autostart").addEventListener("click", (e) => call("set_autostart", { on: e.target.getAttribute("aria-pressed") !== "true" }).then(refresh));
-$$("[data-opt]").forEach((b) => b.addEventListener("click", () => call("set_option", { name: b.dataset.opt, on: b.getAttribute("aria-pressed") !== "true" }).then(refresh)));
-
-// ---------- GIF ----------
-const G = { source: null, name: "", frames: [], delay: 100, fit: "fill" };
-async function loadPicture(bytes, type, name) {
-  $("#gif-cap").textContent = "reading…";
+/** Changes the hub's look and sends it straight away. */
+async function changeLook(edit) {
+  const l = look();
+  if (!l) return;
+  const next = structuredClone(l);
+  edit(next);
+  hub().look = next; // show it at once; the next refresh confirms
+  updatePanel();
+  updateSettings();
   try {
-    G.source = { bytes, type };
-    G.name = name;
-    await redecode();
-    $("#gif-frames").value = Math.min(G.frames.length, +$("#gif-frames").max);
-    $("#gif-int").value = Math.max(40, Math.min(500, G.delay));
-    shape();
-    drawFace();
+    await call("set_hub_look", { look: next });
   } catch (e) {
-    $("#gif-cap").textContent = "couldn't read that file: " + e.message;
+    note(String(e));
+  }
+}
+
+// ---------- the page list ----------
+for (const p of PAGES) {
+  const b = document.createElement("button");
+  b.className = "pg";
+  b.innerHTML = `<canvas width="320" height="170"></canvas><span><b>${p.name}</b><small class="state"></small></span>`;
+  b.addEventListener("click", () => {
+    current = p.id;
+    localStorage.setItem("hubtty:page", current);
+    render();
+  });
+  p.el = b;
+  $("#pagelist").append(b);
+}
+
+// ---------- the animation ----------
+const G = { source: null, name: "", frames: [], delay: 100, fit: "fill", dim: 1, count: 100, interval: 100 };
+async function loadPicture(bytes, type, name) {
+  G.source = { bytes, type };
+  G.name = name;
+  note("reading…");
+  try {
+    await redecode();
+    G.count = Math.min(G.frames.length, maxFrames());
+    G.interval = Math.max(40, Math.min(500, G.delay));
+    drawFace();
+    render();
+  } catch (e) {
+    note("couldn't read that picture: " + e.message);
   }
 }
 async function redecode() {
   const { frames, delay } = await gif.decode(G.source.bytes, G.source.type, G.fit);
   G.frames = frames;
   G.delay = delay;
+  dimmedCache = null;
 }
-/** The frames that will be sent. */
-const chosen = () => gif.pick(G.frames, +$("#gif-frames").value);
-function shape() {
-  const n = Math.min(+$("#gif-frames").value, G.frames.length), max = +$("#gif-frames").max;
-  $("#gif-frames-v").textContent = G.frames.length ? `${n} of ${G.frames.length}` : "–";
-  $("#gif-int-v").textContent = `${$("#gif-int").value} ms a frame`;
-  $("#gif-meter").textContent = `${meter(n / max)} ${Math.round((100 * n) / max)}% of the hub's space`;
-  $("#gif-cap").textContent = G.frames.length ? `${G.name} · ${n} frames · ${$("#gif-int").value} ms` : "nothing picked yet";
+const maxFrames = () => hub()?.info?.max_gif_frames || 100;
+let dimmedCache = null;
+/** The frames that will be sent: picked from the picture, darkened if asked. */
+function animFrames() {
+  const picked = gif.pick(G.frames, G.count);
+  if (G.dim === 1) return picked;
+  const key = `${picked.length}:${G.dim}`;
+  if (dimmedCache?.key !== key) dimmedCache = { key, frames: picked.map((f) => gif.dimmed(f, G.dim)) };
+  return dimmedCache.frames;
 }
-["#gif-frames", "#gif-int"].forEach((s) => $(s).addEventListener("input", shape));
-choices($("#gif-fit"), "fill", async (v) => {
-  G.fit = v;
-  if (G.source) {
-    await redecode();
-    shape();
-    drawFace();
-  }
+const jellies = async () => loadPicture(await (await fetch("/jellies.gif")).arrayBuffer(), "image/gif", "jellies");
+addEventListener("dragover", (e) => {
+  e.preventDefault();
+  $(".drop")?.classList.add("over");
 });
-$("#gif-pick").addEventListener("click", () => $("#gif-file").click());
-$("#gif-file").addEventListener("change", async (e) => {
-  const f = e.target.files[0];
-  if (f) loadPicture(await f.arrayBuffer(), f.type, f.name);
-});
-$("#gif-sample").addEventListener("click", async () => loadPicture(await (await fetch("/jellies.gif")).arrayBuffer(), "image/gif", "jellies"));
-addEventListener("dragover", (e) => e.preventDefault());
+addEventListener("dragleave", () => $(".drop")?.classList.remove("over"));
 addEventListener("drop", async (e) => {
   e.preventDefault();
   const f = e.dataTransfer.files[0];
   if (!f) return;
-  go("gif");
+  current = "anim";
+  render();
   loadPicture(await f.arrayBuffer(), f.type || "image/gif", f.name);
 });
-$("#gif-send").addEventListener("click", async () => {
-  const frames = chosen();
-  if (!frames.length) return ($("#gif-status").textContent = "pick a picture first");
-  if (frames.length > 1 && gif.motion(frames) < 0.002) return ($("#gif-status").textContent = "every frame is the same: not sending a frozen animation");
-  $("#gif-status").textContent = "sending…";
-  try {
-    await call("send_gif", gif.toRGB565(frames), { headers: { frames: String(frames.length), interval: $("#gif-int").value } });
-  } catch (e) {
-    $("#gif-status").textContent = String(e);
-  }
-});
 
-// ---------- watch face ----------
-const saved = JSON.parse(localStorage.getItem("hubtty:face") || "null");
-const F = { ...face.DEFAULT_FACE, ...saved };
-let faceEls = [];
-const save = () => localStorage.setItem("hubtty:face", JSON.stringify(F));
-function background() {
+// ---------- the clock ----------
+const F = { ...face.DEFAULT_FACE, ...JSON.parse(localStorage.getItem("hubtty:face") || "null") };
+const saveFace = () => localStorage.setItem("hubtty:face", JSON.stringify(F));
+let faceEls = [], designEls = {};
+function faceBackground() {
   if (F.behind === "black" || !G.frames.length) return [];
   const frames = F.behind === "still" ? [G.frames[0]] : gif.pick(G.frames, 6);
   return frames.map((f) => gif.dimmed(f, 0.45));
 }
 function drawFace() {
-  faceEls = face.layout(F, background());
-  $("#face-cap").textContent = `${face.STYLES[F.style].label} · ${F.colour}${F.behind !== "black" && !G.frames.length ? " · pick a gif for the background" : ""}`;
-  try {
-    const kb = face.encode(faceEls).length / 1024;
-    $("#face-size").textContent = `${Math.round(kb)} KB of 1536`;
-  } catch (e) {
-    $("#face-size").textContent = e.message;
-  }
+  faceEls = face.layout(F, faceBackground());
+  for (const k of Object.keys(face.FACE_TEMPLATES)) designEls[k] = face.layout({ ...F, template: k }, []);
 }
-/** The digit style tiles, drawn once the font has loaded. */
-function buildTiles() {
-  $("#fonts").innerHTML = "";
-  for (const [k, st] of Object.entries(face.STYLES)) {
-    const b = document.createElement("button");
-    b.className = "font";
-    b.dataset.style = k;
-    const c = document.createElement("canvas");
-    c.width = 220;
-    c.height = 60;
-    b.append(c, st.label);
-    const g = c.getContext("2d");
-    g.fillStyle = "#000";
-    g.fillRect(0, 0, 220, 60);
-    const gl = face.clockGlyphs(k, "#33ff99", 200);
-    const w = [..."12:34"].reduce((s, ch) => s + gl[ch].width, 0);
-    let x = (220 - w) / 2;
-    for (const ch of "12:34") {
-      g.drawImage(gl[ch], x, (60 - gl[ch].height) / 2);
-      x += gl[ch].width;
-    }
-    b.addEventListener("click", () => {
-      F.style = k;
-      pickStyle();
-      save();
+
+// ---------- the page panel ----------
+const choice = (key, opts, value) => `<span class="choices" data-key="${key}">${opts.map(([v, l]) => `<button class="choice" data-v="${v}" aria-pressed="${String(value) === String(v)}">${l}</button>`).join("")}</span>`;
+const showRow = (p) => p.always
+  ? `<p class="note">Power is the hub's home page, so it's always on.</p>`
+  : `<div class="row"><span>show this page</span><span><button class="check" data-show>yes, when I tilt the hub</button></span></div>`;
+const bgRow = (p) => `<div class="row"><span>behind it</span><span><button class="check" data-bg>your animation</button></span></div>
+  <p class="note">It shows the animation you put on the hub. Make it "darker" there so the hub's text stays easy to read.</p>`;
+const nowBtn = `<button class="btn" data-now>show it on the hub now</button>`;
+const stockNote = `<p class="note">Changes here go to the hub straight away.</p>`;
+
+function panel(p) {
+  if (p.id === "clock") {
+    const digits = F.template === "clock" || F.template === "clockstats";
+    return `
+    <h1>Clock</h1><p>The hub's clock page. Pick a design and a colour, then put it on the hub.</p>
+    <div class="big"><canvas id="big" width="320" height="170"></canvas><div class="cap" id="cap"></div></div>
+    <h2>design</h2>
+    <div class="cards">${Object.entries(face.FACE_TEMPLATES).map(([k, t]) => `<button class="card" data-design="${k}" aria-pressed="${k === F.template}"><canvas width="320" height="170"></canvas>${t.label}</button>`).join("")}</div>
+    <p class="note">${face.FACE_TEMPLATES[F.template].note}</p>
+    <h2>colour</h2>
+    <div>${["#33ff99", "#ffb347", "#9fd8ff", "#ff78cd", "#ffffff"].map((c) => `<button class="sw" data-colour="${c}" style="background:${c}" aria-pressed="${c === F.colour}" title="${c}"></button>`).join("")}<input type="color" id="custom" value="${F.colour}" title="any colour"></div>
+    <details id="more"${moreOpen ? " open" : ""}><summary>more options</summary>
+      <div class="row"><span>behind it</span>${choice("behind", [["loop", "your animation, dimmed"], ["still", "a still of it"], ["black", "black"]], F.behind)}</div>
+      ${digits ? `<div class="row"><span>digits</span>${choice("style", Object.entries(face.STYLES).map(([k, s]) => [k, s.label]), F.style)}</div>` : ""}
+      ${F.template === "clock" ? `
+      <div class="row"><span>hours</span>${choice("hours", [["24", "24 h"], ["12", "12 h"]], F.hours)}</div>
+      <div class="row"><span>under the time</span><span class="choices"><button class="check" data-flag="date">date</button><button class="check" data-flag="weekday">weekday</button><button class="check" data-flag="cpu">cpu</button><button class="check" data-flag="memory">memory</button></span></div>
+      <div class="row"><span>place</span>${choice("place", [["top", "top"], ["centre", "middle"], ["left", "left"]], F.place)}</div>` : ""}
+    </details>
+    ${showRow(p)}
+    <div class="actions"><button class="btn go" data-send="clock">put this clock on the hub</button>${nowBtn}<span class="note" id="sendnote">takes about a minute · the hub then shows it</span></div>`;
+  }
+  if (p.id === "anim") {
+    return `
+    <h1>Animation</h1><p>A moving picture that fills the hub's screen. It can also go behind the hub's own pages.</p>
+    <div class="big"><canvas id="big" width="320" height="170"></canvas><div class="cap" id="cap"></div></div>
+    <h2>picture</h2>
+    <div class="drop">drop a gif, png or jpg here, or <button class="btn" data-pick>choose a file</button> <button class="btn" data-jellies>use the jellies</button></div>
+    <input type="file" id="file" accept="image/gif,image/png,image/jpeg,image/webp" hidden>
+    <details id="more"${moreOpen ? " open" : ""}><summary>more options</summary>
+      <div class="row"><span>darker</span>${choice("dim", [["1", "no"], ["0.6", "a little"], ["0.4", "a lot"]], G.dim)}</div>
+      <div class="row"><span>fit</span>${choice("fit", [["fill", "fill the screen"], ["whole", "show all of it"]], G.fit)}</div>
+      <div class="row"><span>speed</span><span><input type="range" min="40" max="500" step="10" id="speed" value="${G.interval}"> <span id="speed-v"></span></span></div>
+      <div class="row"><span>frames</span><span><input type="range" min="1" max="${maxFrames()}" id="count" value="${G.count}"> <span id="count-v"></span></span></div>
+    </details>
+    ${showRow(p)}
+    <div class="actions"><button class="btn go" data-send="anim">put this animation on the hub</button>${nowBtn}<span class="note" id="sendnote">takes about a minute and a half for a long one</span></div>`;
+  }
+  const stand = `<div class="big"><canvas id="big" width="320" height="170"></canvas><div class="cap">drawn by the hub · this is only a stand-in</div></div>`;
+  if (p.id === "power") return `<h1>Power</h1><p>The hub draws this page itself: its ports and power.</p>${stand}
+    <h2>style</h2>${choice("power_style", [["0", "style 1"], ["1", "style 2"]], look()?.power_style)}
+    ${bgRow(p)}${showRow(p)}${stockNote}<div class="actions">${nowBtn}</div>`;
+  if (p.id === "spectrum") return `<h1>Spectrum</h1><p>Music bars the hub draws itself. They move once hubtty can send the hub your music; not yet.</p>${stand}
+    <h2>style</h2>${choice("spectrum_style", SPECTRA.map((s, i) => [String(i + 1), s]), look()?.spectrum_style)}
+    ${bgRow(p)}${showRow(p)}${stockNote}<div class="actions">${nowBtn}</div>`;
+  if (p.id === "player") return `<h1>Player</h1><p>What's playing, drawn by the hub. It needs music info hubtty can't send yet, so it stays empty for now.</p>${stand}
+    ${bgRow(p)}${showRow(p)}${stockNote}<div class="actions">${nowBtn}</div>`;
+  return `<h1>Answers</h1><p>The hub's "book of answers": ask a question, tilt, get an answer.</p>${stand}
+    ${showRow(p)}${stockNote}<div class="actions">${nowBtn}</div>`;
+}
+
+let moreOpen = false;
+function render() {
+  const p = PAGES.find((x) => x.id === current) || PAGES[4];
+  PAGES.forEach((x) => x.el.toggleAttribute("aria-current", x === p));
+  $("#main").innerHTML = panel(p);
+  $("#more")?.addEventListener("toggle", (e) => (moreOpen = e.target.open));
+  // (•) choices
+  $$("[data-key]").forEach((g) => $$(".choice", g).forEach((c) => c.addEventListener("click", async () => {
+    const key = g.dataset.key, v = c.dataset.v;
+    $$(".choice", g).forEach((o) => o.setAttribute("aria-pressed", o === c));
+    if (key in F && current === "clock") {
+      F[key] = v;
+      saveFace();
       drawFace();
-    });
-    $("#fonts").append(b);
-  }
-  pickStyle();
+      if (key === "style") render();
+    } else if (key === "dim") G.dim = +v;
+    else if (key === "fit") {
+      G.fit = v;
+      if (G.source) {
+        await redecode();
+        drawFace();
+      }
+    } else if (key === "power_style" || key === "spectrum_style") changeLook((l) => (l[key] = +v));
+    updatePanel();
+  })));
+  $$("[data-design]").forEach((b) => b.addEventListener("click", () => {
+    F.template = b.dataset.design;
+    saveFace();
+    drawFace();
+    render();
+  }));
+  $$("[data-colour]").forEach((b) => b.addEventListener("click", () => setColour(b.dataset.colour)));
+  $("#custom")?.addEventListener("change", (e) => setColour(e.target.value));
+  $$("[data-flag]").forEach((b) => b.addEventListener("click", () => {
+    const k = b.dataset.flag;
+    if (k === "date") F.date = F.date === "off" ? "ymd" : "off";
+    else F[k] = !F[k];
+    saveFace();
+    drawFace();
+    updatePanel();
+  }));
+  $("[data-show]")?.addEventListener("click", () => changeLook((l) => (l.pages ^= 1 << p.p)));
+  $("[data-bg]")?.addEventListener("click", () => changeLook((l) => (l.background ^= p.bg)));
+  $("[data-now]")?.addEventListener("click", () => call("show_page", { page: p.p }).then(refresh, (e) => note(String(e))));
+  $("[data-pick]")?.addEventListener("click", () => $("#file").click());
+  $("#file")?.addEventListener("change", async (e) => {
+    const f = e.target.files[0];
+    if (f) loadPicture(await f.arrayBuffer(), f.type, f.name);
+  });
+  $("[data-jellies]")?.addEventListener("click", jellies);
+  $("#speed")?.addEventListener("input", (e) => {
+    G.interval = +e.target.value;
+    updatePanel();
+  });
+  $("#count")?.addEventListener("input", (e) => {
+    G.count = +e.target.value;
+    updatePanel();
+  });
+  $("[data-send]")?.addEventListener("click", (e) => (e.target.dataset.send === "clock" ? sendClock() : sendAnim()));
+  updatePanel();
 }
-function pickStyle() {
-  $$("#fonts .font").forEach((o) => o.setAttribute("aria-pressed", o.dataset.style === F.style));
-}
-const setColour = choices($("#face-col"), F.colour, (c) => {
+function setColour(c) {
   F.colour = c;
-  $("#face-custom").value = c;
-  save();
+  saveFace();
   drawFace();
-});
-$("#face-custom").value = F.colour;
-$("#face-custom").addEventListener("input", (e) => {
-  F.colour = e.target.value;
-  setColour(null);
-  save();
-  drawFace();
-});
-for (const [id, key] of [["#face-hours", "hours"], ["#face-date", "date"], ["#face-behind", "behind"], ["#face-place", "place"]])
-  choices($(id), F[key], (v) => {
-    F[key] = v;
-    save();
-    drawFace();
-  });
-$$("[data-x]").forEach((b) => {
-  b.setAttribute("aria-pressed", !!F[b.dataset.x]);
-  b.addEventListener("click", () => {
-    F[b.dataset.x] = !F[b.dataset.x];
-    b.setAttribute("aria-pressed", F[b.dataset.x]);
-    save();
-    drawFace();
-  });
-});
-$("#face-send").addEventListener("click", async () => {
+  render();
+}
+function note(text) {
+  const n = $("#sendnote");
+  if (n) n.textContent = text;
+}
+
+/** The parts of the panel that change without a re-render. */
+function updatePanel() {
+  const p = PAGES.find((x) => x.id === current);
+  if (!p) return;
+  const l = look();
+  const show = $("[data-show]");
+  if (show) {
+    show.disabled = !l;
+    show.setAttribute("aria-pressed", isOn(p));
+  }
+  const bg = $("[data-bg]");
+  if (bg) {
+    bg.disabled = !l;
+    bg.setAttribute("aria-pressed", !!(l && l.background & p.bg));
+  }
+  for (const key of ["power_style", "spectrum_style"]) {
+    const g = $(`[data-key="${key}"]`);
+    if (g) $$(".choice", g).forEach((c) => {
+      c.disabled = !l;
+      c.setAttribute("aria-pressed", !!l && String(l[key]) === c.dataset.v);
+    });
+  }
+  $$("[data-flag]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.flag === "date" ? F.date !== "off" : !!F[b.dataset.flag]));
+  const now = $("[data-now]");
+  if (now) now.disabled = !hub()?.connected || !isOn(p) || hub()?.page === p.p;
+  // captions
+  if (current === "clock" && $("#cap")) {
+    let size = "";
+    try {
+      size = ` · ${Math.round(face.encode(faceEls).length / 1024)} KB of 1536`;
+    } catch (e) {
+      size = " · " + e.message;
+    }
+    $("#cap").textContent = `how it will look${F.behind !== "black" && !G.frames.length ? " · pick an animation to see it behind" : ""}${size}`;
+  }
+  if (current === "anim") {
+    const n = Math.min(G.count, G.frames.length);
+    if ($("#cap")) $("#cap").textContent = G.frames.length ? `${G.name} · ${n} frames · ${Math.round((100 * n) / maxFrames())}% of the hub's space${G.dim < 1 ? " · darker" : ""}` : "no picture yet";
+    if ($("#speed-v")) $("#speed-v").textContent = `${G.interval} ms a frame`;
+    if ($("#count-v")) $("#count-v").textContent = G.frames.length ? `${n} of ${G.frames.length}` : "–";
+  }
+  // a send in progress
+  const pr = hub()?.progress;
+  const mine = pr && ((pr.what === "face" && current === "clock") || (pr.what === "gif" && current === "anim"));
+  if (mine && sentHere[pr.what]) note(pr.state === "sending" ? `${meter(pr.total ? pr.done / pr.total : 0)} ${pr.total ? Math.floor((100 * pr.done) / pr.total) : 0}%` : pr.state === "done" ? "done · the hub is showing it" : pr.state);
+  const sendBtn = $("[data-send]");
+  if (sendBtn) sendBtn.disabled = !hub()?.connected || pr?.state === "sending";
+}
+const sentHere = {};
+
+async function sendClock() {
   let bytes;
   try {
     bytes = face.encode(faceEls);
   } catch (e) {
-    return ($("#face-status").textContent = e.message);
+    return note(e.message);
   }
-  $("#face-status").textContent = "sending…";
+  sentHere.face = true;
+  note("starting…");
   try {
     await call("send_face", bytes);
   } catch (e) {
-    $("#face-status").textContent = String(e);
+    note(String(e));
   }
-});
+}
+async function sendAnim() {
+  const frames = animFrames();
+  if (!frames.length) return note("pick a picture first");
+  if (frames.length > 1 && gif.motion(frames) < 0.002) return note("every frame is the same: not sending a frozen animation");
+  sentHere.gif = true;
+  note("starting…");
+  try {
+    await call("send_gif", gif.toRGB565(frames), { headers: { frames: String(frames.length), interval: String(G.interval) } });
+  } catch (e) {
+    note(String(e));
+  }
+}
 
-// ---------- previews ----------
-function frame(ms) {
-  const step = Math.floor(ms / Math.max(40, +$("#gif-int").value));
-  if (!$("section[data-page=gif]").hidden) {
-    const ctx = $("#gifprev").getContext("2d"), frames = chosen();
-    if (frames.length) ctx.putImageData(frames[step % frames.length], 0, 0);
-    else {
-      ctx.fillStyle = "#000";
-      ctx.fillRect(0, 0, 320, 170);
-    }
+// ---------- settings drawer ----------
+$("#open-settings").addEventListener("click", () => ($("#drawer").hidden = false));
+$("#close-settings").addEventListener("click", () => ($("#drawer").hidden = true));
+addEventListener("keydown", (e) => e.key === "Escape" && ($("#drawer").hidden = true));
+function updateSettings() {
+  const l = look();
+  $("#look-wait").hidden = !!l;
+  $("#look-wait").textContent = hub()?.connected ? "waiting for the hub's settings…" : "connect the hub to change these";
+  $$("[data-look]").forEach((b) => {
+    const k = b.dataset.look, v = l?.[k];
+    b.hidden = l && v === null; // this firmware doesn't have it
+    b.disabled = !l;
+    b.setAttribute("aria-pressed", k === "direction" ? v === 1 : !!v);
+  });
+  $("#s-bright").disabled = !l;
+  if (l && document.activeElement !== $("#s-bright")) $("#s-bright").value = l.brightness;
+  $("#s-bright-v").textContent = l ? `${l.brightness}%` : "";
+  if (app) {
+    $("#s-autostart").setAttribute("aria-pressed", app.autostart);
+    $('[data-opt="sending"]').setAttribute("aria-pressed", app.sending);
+    $('[data-opt="cpu"]').setAttribute("aria-pressed", app.send_cpu);
+    $('[data-opt="memory"]').setAttribute("aria-pressed", app.send_memory);
+    $("#log").textContent = app.hub.log.join("\n");
   }
-  if (!$("section[data-page=face]").hidden && faceEls.length) face.preview($("#faceprev").getContext("2d"), faceEls, new Date(), Math.floor(ms / 160));
+}
+$$("[data-look]").forEach((b) => b.addEventListener("click", () => {
+  const k = b.dataset.look;
+  changeLook((l) => (l[k] = k === "direction" ? (l.direction ? 0 : 1) : !l[k]));
+}));
+let brightTimer;
+$("#s-bright").addEventListener("input", (e) => {
+  $("#s-bright-v").textContent = `${e.target.value}%`;
+  clearTimeout(brightTimer);
+  brightTimer = setTimeout(() => changeLook((l) => (l.brightness = +e.target.value)), 300);
+});
+$("#s-autostart").addEventListener("click", (e) => call("set_autostart", { on: e.target.getAttribute("aria-pressed") !== "true" }).then(refresh));
+$$("[data-opt]").forEach((b) => b.addEventListener("click", () => call("set_option", { name: b.dataset.opt, on: b.getAttribute("aria-pressed") !== "true" }).then(refresh)));
+
+// ---------- drawing ----------
+/** A page the hub draws itself: only what's behind it is ours. */
+function drawStock(g, p, step) {
+  const l = look();
+  const frames = animFrames();
+  if (p.bg && l && l.background & p.bg && frames.length) g.putImageData(frames[step % frames.length], 0, 0);
+  else {
+    g.fillStyle = "#03080d";
+    g.fillRect(0, 0, 320, 170);
+  }
+  g.textAlign = "center";
+  g.font = '700 20px "JetBrains Mono", monospace';
+  g.fillStyle = "rgba(255,255,255,.85)";
+  const style = p.id === "power" && l ? ` · style ${l.power_style + 1}` : p.id === "spectrum" && l ? ` · ${SPECTRA[l.spectrum_style - 1] || ""}` : "";
+  g.fillText(p.name.toLowerCase() + style, 160, 82);
+  g.font = '500 13px "JetBrains Mono", monospace';
+  g.fillStyle = "rgba(255,255,255,.55)";
+  g.fillText("drawn by the hub", 160, 106);
+  g.textAlign = "start";
+}
+function drawPage(g, p, ms) {
+  const animStep = Math.floor(ms / Math.max(40, G.interval)), faceStep = Math.floor(ms / 160);
+  if (p.id === "clock") return face.preview(g, faceEls, new Date(), faceStep);
+  if (p.id === "anim") {
+    const frames = animFrames();
+    if (frames.length) return g.putImageData(frames[animStep % frames.length], 0, 0);
+    g.fillStyle = "#000";
+    g.fillRect(0, 0, 320, 170);
+    g.textAlign = "center";
+    g.font = '500 14px "JetBrains Mono", monospace';
+    g.fillStyle = "rgba(255,255,255,.5)";
+    g.fillText("no picture yet", 160, 90);
+    g.textAlign = "start";
+    return;
+  }
+  drawStock(g, p, animStep);
+}
+function frame(ms) {
+  for (const p of PAGES) drawPage(p.el.querySelector("canvas").getContext("2d"), p, ms);
+  const big = $("#big");
+  if (big) drawPage(big.getContext("2d"), PAGES.find((x) => x.id === current), ms);
+  $$("[data-design] canvas").forEach((c) => face.preview(c.getContext("2d"), designEls[c.parentElement.dataset.design] || [], new Date(), 0));
   requestAnimationFrame(frame);
 }
+
 // the font must be in before any glyph is drawn
-Promise.all([document.fonts.load('700 10px "JetBrains Mono"'), document.fonts.load('500 12px "JetBrains Mono"')]).then(() => {
-  buildTiles();
+Promise.all([document.fonts.load('700 10px "JetBrains Mono"'), document.fonts.load('500 12px "JetBrains Mono"')]).then(async () => {
   drawFace();
+  render();
+  refresh();
   requestAnimationFrame(frame);
+  // start with the jellies so the animation and backgrounds have something to show
+  if (!G.frames.length) await jellies();
 });
-shape();

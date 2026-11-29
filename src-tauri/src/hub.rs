@@ -76,8 +76,8 @@ pub struct HubState {
     pub info: Option<Info>,
     pub page: Option<u8>,
     pub available_pages: u16,
-    /// Pages the hub cycles through when tilted (bit = page number); None until its settings arrive.
-    pub enabled_pages: Option<u8>,
+    /// How the hub's own pages look (its settings); None until they arrive.
+    pub look: Option<crate::look::Look>,
     pub progress: Option<Progress>,
     pub log: Vec<String>,
 }
@@ -98,7 +98,7 @@ impl Hub {
             info: s.info.clone(),
             page: s.page,
             available_pages: s.available_pages,
-            enabled_pages: s.config.as_deref().and_then(find_pages).map(|i| s.config.as_ref().unwrap()[i + 1]),
+            look: s.config.as_deref().and_then(crate::look::read),
             progress: s.progress.clone(),
             log: s.log.iter().rev().cloned().collect(),
         }
@@ -126,15 +126,13 @@ impl Hub {
         }
     }
 
-    /// Turns pages on or off in the hub's tilt rotation (bit = page number),
-    /// by sending back its own settings with only that byte changed.
-    pub fn set_enabled_pages(&self, mask: u8) -> Result<(), String> {
+    /// Changes how the hub's own pages look, by sending back its own
+    /// settings with only the look's bytes changed (look.rs).
+    pub fn set_look(&self, look: &crate::look::Look) -> Result<(), String> {
         let config = {
             let mut s = self.state.lock().unwrap();
             let Some(cfg) = s.config.as_mut() else { return Err("The hub's settings haven't arrived yet.".into()) };
-            let Some(i) = find_pages(cfg) else { return Err("This firmware doesn't have page settings.".into()) };
-            // the hub needs at least one page, and power (2) is its home
-            cfg[i + 1] = (mask & 0b1111_1100) | (1 << PAGE_POWER);
+            crate::look::apply(cfg, look)?;
             cfg.clone()
         };
         let mut blob = config.clone();
@@ -151,12 +149,17 @@ impl Hub {
                 return Err("The hub isn't connected.".into());
             }
         }
-        self.log(format!("pages on the hub: {}", (2..=7).filter(|p| mask & (1 << p) != 0).map(page_name).collect::<Vec<_>>().join(", ")));
+        self.log("sent the hub its new look");
+        // read it back, so the window shows what the hub really holds
+        self.send(CMD_CONFIG_READ, &[]);
         Ok(())
     }
 
     pub fn log(&self, line: impl Into<String>) {
         let line = format!("{}  {}", chrono::Local::now().format("%H:%M:%S"), line.into());
+        // development builds also print it (release builds have no console)
+        #[cfg(debug_assertions)]
+        eprintln!("{line}");
         let mut s = self.state.lock().unwrap();
         s.log.push_back(line);
         while s.log.len() > 200 {
@@ -275,7 +278,10 @@ impl Hub {
             CMD_CONFIG => {
                 let had = self.state.lock().unwrap().config.is_some();
                 self.config_piece(p);
-                if !had && self.state.lock().unwrap().config.is_some() {
+                // (take the settings out first: logging locks the state too, and an
+                // `if let` on the lock would hold it through the whole block)
+                let now = self.state.lock().unwrap().config.is_some();
+                if !had && now {
                     self.log("read the hub's settings");
                 }
             }
@@ -502,19 +508,6 @@ impl Hub {
     fn set_progress(&self, what: &str, done: u32, total: u32, state: &str) {
         self.state.lock().unwrap().progress = Some(Progress { what: what.into(), done, total, state: state.into() });
     }
-}
-
-/// Where the page settings sit in the hub's settings: a marker byte (166),
-/// the enabled-pages byte, then the six pages in order (each 2..=7 once).
-fn find_pages(cfg: &[u8]) -> Option<usize> {
-    (0..cfg.len().saturating_sub(7)).rev().find(|&i| {
-        if cfg[i] != 166 {
-            return false;
-        }
-        let mut order: Vec<u8> = cfg[i + 2..i + 8].to_vec();
-        order.sort_unstable();
-        order == [2, 3, 4, 5, 6, 7]
-    })
 }
 
 /// The hub's serial port, found by its USB IDs.

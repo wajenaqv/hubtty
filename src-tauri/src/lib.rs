@@ -2,9 +2,11 @@
 //
 // hub.rs     the serial port: pages, GIF and watch face uploads
 // status.rs  HID: the time and stats every second (what HM Monitor did)
+// look.rs    how the hub's own pages look (fields of its settings)
 // protocol.rs  the byte formats
 
 mod hub;
+mod look;
 mod protocol;
 mod status;
 
@@ -111,10 +113,10 @@ fn set_autostart(app: AppHandle, on: bool) -> Result<(), String> {
     if on { a.enable() } else { a.disable() }.map_err(|e| e.to_string())
 }
 
-/// Which pages the hub cycles through when it's tilted (bit = page number).
+/// How the hub's own pages look: pages, backgrounds, styles, effects, screen.
 #[tauri::command]
-fn set_hub_pages(hub: tauri::State<hub::Hub>, mask: u8) -> Result<(), String> {
-    hub.set_enabled_pages(mask)
+fn set_hub_look(hub: tauri::State<hub::Hub>, look: look::Look) -> Result<(), String> {
+    hub.set_look(&look)
 }
 
 /// The window is made when it's opened and destroyed when it's closed
@@ -128,8 +130,8 @@ fn show_window(app: &AppHandle) {
     }
     let _ = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("hubtty")
-        .inner_size(1000.0, 760.0)
-        .min_inner_size(760.0, 560.0)
+        .inner_size(1320.0, 900.0)
+        .min_inner_size(1000.0, 700.0)
         .background_color(tauri::window::Color(0, 0, 0, 255))
         .build();
 }
@@ -209,7 +211,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_window(app)))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![state, show_page, send_gif, send_face, set_option, set_autostart, set_hub_pages])
+        .invoke_handler(tauri::generate_handler![state, show_page, send_gif, send_face, set_option, set_autostart, set_hub_look])
         .setup(|app| {
             let settings = load_settings(app.handle());
             app.manage(hub::Hub::start());

@@ -149,7 +149,8 @@ function trim(c, pad = 1) {
   for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3] > 8) { left = Math.min(left, x); right = Math.max(right, x); }
   if (right < left) return c;
   const out = canvas(right - left + 1 + pad * 2, c.height);
-  out.getContext("2d").drawImage(c, left - pad, 0);
+  // move the ink to the left edge (plus the padding)
+  out.getContext("2d").drawImage(c, pad - left, 0);
   return out;
 }
 
@@ -188,11 +189,20 @@ function textGlyphs(chars, colour, px) {
 
 // ---------- the face ----------
 
-const TYPE = { clock: 1, date: 2, cpu: 5, memory: 6, image: 8, weekday: 9 };
+const TYPE = { clock: 1, date: 2, cpu: 5, memory: 6, voltage: 7, image: 8, weekday: 9 };
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
-/** What the window lets you choose. */
-export const DEFAULT_FACE = { style: "extruded", colour: "#33ff99", hours: "24", date: "ymd", weekday: false, cpu: false, memory: false, behind: "loop", place: "top" };
+/** What the window lets you choose. `template` picks one of TEMPLATE_LAYOUTS. */
+export const DEFAULT_FACE = { template: "clock", style: "extruded", colour: "#33ff99", hours: "24", date: "ymd", weekday: false, cpu: false, memory: false, behind: "loop", place: "top" };
+
+/** The faces hubtty can build. */
+export const FACE_TEMPLATES = {
+  clock: { label: "clock", note: "The time in a digit style, with the date (and weekday, CPU, memory if you like) under it." },
+  stats: { label: "stats", note: "Terminal lines: the time, then CPU, memory and USB voltage that the hub fills in each second." },
+  rings: { label: "rings", note: "The hub's own ring gauges for CPU and memory, with the time and date between them." },
+  power: { label: "power", note: "USB voltage big, in place of the stock power page. The hub gives faces the voltage only, not current or watts." },
+  clockstats: { label: "clock + stats", note: "The time big, with CPU, memory and voltage in a line under it." },
+};
 
 function dim(colour) {
   const n = parseInt(colour.slice(1), 16);
@@ -214,6 +224,95 @@ export function layout(face, background = []) {
       }),
     });
   }
+  const build = { stats: statsFace, rings: ringsFace, power: powerFace, clockstats: clockStatsFace }[face.template];
+  return build ? els.concat(build(face)) : clockFace(face, els);
+}
+
+// ---------- pieces of a face ----------
+
+/** A live text element (clock, date, cpu, memory, voltage) at x, y, sized to its template. */
+function textEl(type, format, glyphs, x, y, align = 0) {
+  const el = { type, format, images: imagesOf(glyphs), align, interval: 100, role: 0 };
+  const s = cellSize(el);
+  const left = align === 1 ? Math.round(x - s.w / 2) : align === 2 ? Math.round(x - s.w) : x;
+  return { ...el, x: left, y, w: s.w, h: s.h };
+}
+
+/** A fixed label (a sticker with one picture). */
+function labelEl(text, colour, px, x, y, align = 0) {
+  const c = tint(trim(textGlyph(text, px), 1), colour);
+  const left = align === 1 ? Math.round(x - c.width / 2) : align === 2 ? Math.round(x - c.width) : x;
+  return { type: TYPE.image, format: 0, align: 0, interval: 1000, role: 2, x: left, y, w: c.width, h: c.height, images: [{ code: 0, canvas: c }] };
+}
+
+/** CPU or memory as the hub's ring gauge, centred at cx, cy. The hub draws
+ * the ring; we give it the colour and the number's glyphs, sized to fit
+ * inside (about 0.65 x 0.3 of the ring). */
+function ringEl(type, colour, cx, cy, size) {
+  let px = 16;
+  let glyphs;
+  do {
+    glyphs = textGlyphs("0123456789% ", colour, px);
+    px -= 1;
+  } while (px > 6 && cellSize({ type, format: 3, images: imagesOf(glyphs) }).w > size * 0.65);
+  return { type, format: 3, ring: colour, images: imagesOf(glyphs), align: 1, interval: 100, role: 0, x: Math.round(cx - size / 2), y: Math.round(cy - size / 2), w: size, h: size };
+}
+
+const voltageGlyphs = (colour, px) => textGlyphs("0123456789. V", colour, px);
+const numberGlyphs = (colour, px) => textGlyphs("0123456789% ", colour, px);
+const dateGlyphs = (colour, px) => textGlyphs("0123456789-", colour, px);
+
+// ---------- the faces ----------
+
+function statsFace(face) {
+  const c = face.colour, d = dim(face.colour), px = 13;
+  const els = [labelEl(">", c, 22, 14, 10), textEl(TYPE.clock, 0, textGlyphs("0123456789:", c, 22), 34, 10), textEl(TYPE.date, 0, dateGlyphs(d, 11), 306, 18, 2)];
+  [["cpu", TYPE.cpu, 1], ["mem", TYPE.memory, 1], ["usb", TYPE.voltage, 0]].forEach(([name, type, format], i) => {
+    const y = 64 + i * 30;
+    const value = textEl(type, format, type === TYPE.voltage ? voltageGlyphs(c, px) : numberGlyphs(c, px), 306, y, 2);
+    // dots from after the label to just before the value
+    const dots = Math.max(0, Math.floor((value.x - 8 - 60) / charWidth(px)));
+    els.push(labelEl(name, d, px, 16, y), labelEl(".".repeat(dots), d, px, 60, y), value);
+  });
+  return els;
+}
+
+function ringsFace(face) {
+  const c = face.colour, d = dim(face.colour);
+  return [
+    ringEl(TYPE.cpu, c, 64, 76, 92), labelEl("cpu", d, 11, 64, 128, 1),
+    ringEl(TYPE.memory, c, 256, 76, 92), labelEl("mem", d, 11, 256, 128, 1),
+    textEl(TYPE.clock, 0, textGlyphs("0123456789:", c, 24), 160, 56, 1),
+    textEl(TYPE.date, 0, dateGlyphs(d, 10), 160, 90, 1),
+  ];
+}
+
+function powerFace(face) {
+  const c = face.colour, d = dim(face.colour);
+  return [
+    labelEl("usb", d, 12, 20, 22),
+    textEl(TYPE.voltage, 0, voltageGlyphs(c, 44), 20, 44),
+    textEl(TYPE.clock, 0, textGlyphs("0123456789:", d, 12), 306, 22, 2),
+  ];
+}
+
+function clockStatsFace(face) {
+  const c = face.colour, d = dim(face.colour);
+  const g = clockGlyphs(face.style, c, 280);
+  const clock = { type: TYPE.clock, format: 0, images: imagesOf(g) };
+  const cs = cellSize(clock);
+  const els = [{ ...clock, x: Math.round((320 - cs.w) / 2), y: 10, w: cs.w, h: cs.h, align: 1, interval: 100, role: 0 }];
+  const y = Math.min(140, 10 + cs.h + 14), px = 12;
+  [["cpu", TYPE.cpu, 1, numberGlyphs], ["mem", TYPE.memory, 1, numberGlyphs], ["usb", TYPE.voltage, 0, voltageGlyphs]].forEach(([name, type, format, gl], i) => {
+    const x = 18 + i * 100;
+    els.push(labelEl(name, d, px, x, y));
+    els.push(textEl(type, format, gl(c, px), x + 32, y));
+  });
+  return els;
+}
+
+/** The first face: a clock in a digit style with a line of extras under it. */
+function clockFace(face, els) {
   const g = clockGlyphs(face.style, face.colour, 300);
   const clock = { type: TYPE.clock, format: face.hours === "12" ? 2 : 0, images: imagesOf(g) };
   const cs = cellSize(clock);
@@ -254,6 +353,7 @@ const TEMPLATES = {
   [TYPE.date]: ["####-##-##", "##-##-####", "##-##", "##/##", "####/##/##"],
   [TYPE.cpu]: ["CPU ###%", "###%", "###", "###%"],
   [TYPE.memory]: ["MEM ###%", "###%", "###", "###%"],
+  [TYPE.voltage]: ["##.## V", "VBUS ##.## V"],
 };
 
 /** The cells of an element's text, as the hub sizes them: [{ ch, w }]. */
@@ -294,7 +394,25 @@ export function preview(ctx, els, now = new Date(), frame = 0) {
       text = `${p(h)}:${p(now.getMinutes())}` + (e.format === 2 ? (now.getHours() < 12 ? " AM" : " PM") : "");
     } else if (e.type === TYPE.date) text = e.format === 1 ? `${p(now.getDate())}-${p(now.getMonth() + 1)}-${now.getFullYear()}` : `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
     else if (e.type === TYPE.weekday) text = String.fromCharCode(57344 + now.getDay());
-    else text = " 12%";
+    else if (e.type === TYPE.voltage) text = e.format === 1 ? "VBUS  5.08 V" : " 5.08 V";
+    else text = e.type === TYPE.cpu ? " 23%" : " 41%";
+    if (e.ring) {
+      // the hub draws the ring: a faint full circle and the share in front
+      const size = Math.min(e.w, e.h), lw = Math.max(1, Math.floor((12 * size + 50) / 100));
+      const cx = e.x + e.w / 2, cy = e.y + e.h / 2, r = size / 2 - lw / 2, share = e.type === TYPE.cpu ? 0.23 : 0.41;
+      ctx.save();
+      ctx.lineWidth = lw;
+      ctx.strokeStyle = e.ring;
+      ctx.globalAlpha = 0.25;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + share * Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
     const byCode = new Map(e.images.map((i) => [i.code, i.canvas]));
     const cs = cells(e, text);
     const w = cs.reduce((s, c) => s + c.w, 0);
@@ -357,6 +475,12 @@ export function encode(els, name = "hubtty") {
     v.setInt16(o + 4, e.x, true);
     v.setInt16(o + 6, e.y, true);
     [e.w, e.h, idx, e.images.length, e.interval].forEach((x, i) => v.setUint16(o + 8 + 2 * i, x, true));
+    if (e.ring) {
+      // cpu/memory as a ring gauge: its colour as RGB565, then the hub's marker "GR"
+      const n = parseInt(e.ring.slice(1), 16);
+      v.setUint16(o + 18, (((n >> 16) & 255) >> 3 << 11) | (((n >> 8) & 255) >> 2 << 5) | ((n & 255) >> 3), true);
+      v.setUint16(o + 20, 21063, true);
+    }
     for (let k = 0; k < e.images.length; k++, idx++) {
       const im = images[idx], t = imgOff + idx * IMAGE;
       v.setUint16(t, im.code, true);
