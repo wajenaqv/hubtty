@@ -9,6 +9,7 @@ mod hub;
 mod audio;
 mod look;
 mod media;
+mod playerlook;
 mod protocol;
 mod status;
 
@@ -26,6 +27,9 @@ struct Settings {
     send_memory: bool,
     #[serde(default = "yes")]
     send_music: bool,
+    /// how the player page is dressed
+    #[serde(default)]
+    player_look: playerlook::PlayerLook,
 }
 
 fn yes() -> bool {
@@ -34,7 +38,7 @@ fn yes() -> bool {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { send_cpu: true, send_memory: true, send_music: true }
+        Settings { send_cpu: true, send_memory: true, send_music: true, player_look: playerlook::PlayerLook::default() }
     }
 }
 
@@ -65,6 +69,7 @@ struct AppState {
     send_cpu: bool,
     send_memory: bool,
     send_music: bool,
+    player_look: playerlook::PlayerLook,
     autostart: bool,
 }
 
@@ -77,6 +82,7 @@ fn state(app: AppHandle, hub: tauri::State<hub::Hub>, sender: tauri::State<statu
         send_cpu: sender.options.cpu.load(Ordering::Relaxed),
         send_memory: sender.options.memory.load(Ordering::Relaxed),
         send_music: sender.options.music.load(Ordering::Relaxed),
+        player_look: *sender.look.lock().unwrap(),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
     }
 }
@@ -115,7 +121,24 @@ fn set_option(app: AppHandle, sender: tauri::State<status::Sender>, name: String
         "music" => sender.options.music.store(on, Ordering::Relaxed),
         _ => return,
     }
-    save_settings(&app, &Settings { send_cpu: sender.options.cpu.load(Ordering::Relaxed), send_memory: sender.options.memory.load(Ordering::Relaxed), send_music: sender.options.music.load(Ordering::Relaxed) });
+    save(&app, &sender);
+}
+
+/// Saves the choices the sender holds.
+fn save(app: &AppHandle, sender: &status::Sender) {
+    save_settings(app, &Settings {
+        send_cpu: sender.options.cpu.load(Ordering::Relaxed),
+        send_memory: sender.options.memory.load(Ordering::Relaxed),
+        send_music: sender.options.music.load(Ordering::Relaxed),
+        player_look: *sender.look.lock().unwrap(),
+    });
+}
+
+/// How the player page is dressed; the hub gets it within a second.
+#[tauri::command]
+fn set_player_look(app: AppHandle, sender: tauri::State<status::Sender>, look: playerlook::PlayerLook) {
+    *sender.look.lock().unwrap() = look;
+    save(&app, &sender);
 }
 
 #[tauri::command]
@@ -225,11 +248,11 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_window(app)))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![state, show_page, send_gif, send_face, set_option, set_autostart, set_hub_look])
+        .invoke_handler(tauri::generate_handler![state, show_page, send_gif, send_face, set_option, set_autostart, set_hub_look, set_player_look])
         .setup(|app| {
             let settings = load_settings(app.handle());
             app.manage(hub::Hub::start());
-            app.manage(status::Sender::start(settings.send_cpu, settings.send_memory, settings.send_music));
+            app.manage(status::Sender::start(settings.send_cpu, settings.send_memory, settings.send_music, settings.player_look));
             build_tray(app.handle())?;
             // development builds open the window straight away
             #[cfg(debug_assertions)]

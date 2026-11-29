@@ -10,6 +10,11 @@ import { invoke } from "@tauri-apps/api/core";
 import * as gif from "./gif.js";
 import * as face from "./face.js";
 import * as stock from "./stockpages.js";
+import * as playerpreview from "./playerpreview.js";
+
+// how the player page is dressed (saved by the app; these until it answers)
+let lookPending = null;
+const playerLook = () => lookPending || app?.player_look || { layout: "strip", cover: "ascii", font: "mono" };
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -229,9 +234,18 @@ function panel(p) {
   if (p.id === "spectrum") return `<h1>Spectrum</h1><p>Music bars the hub draws itself, moving to whatever this computer plays (hubtty listens to the speakers, never the microphone, and keeps nothing).</p>${stand("drawn by the hub · this is only a stand-in")}
     <h2>style</h2><div class="row"><span>style</span>${choice("spectrum_style", SPECTRA.map((s, i) => [String(i + 1), s]), look()?.spectrum_style)}</div>
     <h2>behind it</h2>${bgRow(p)}${onHub(showRow(p))}`;
-  if (p.id === "player") return `<h1>Player</h1><p>What's playing on this computer (Spotify, a browser, any player Windows knows about): cover, title, artist and how far in.</p>${stand("close to what the hub draws, with what's playing now (the hub gets the real cover)")}
+  if (p.id === "player") {
+    const pl = playerLook();
+    const cards = (key, list) => `<div class="cards">${list.map(([v, label]) => `<button class="card" data-player="${key}" data-v="${v}" aria-pressed="${pl[key] === v}"><canvas width="320" height="170"></canvas>${label}</button>`).join("")}</div>`;
+    return `<h1>Player</h1><p>What's playing on this computer (Spotify, a browser, any player Windows knows about): cover, title, artist and how far in.</p>${stand("how the hub will show it: the cover here is a stand-in, the hub gets the real one dressed the same way")}
+    <h2>layout</h2>${cards("layout", playerpreview.LAYOUTS)}
+    <p class="note">The hub puts the cover top left and the title and artist in two short strips at the top; it also has a wide strip at the bottom. "Big text at the bottom" leaves the top strips empty.</p>
+    <h2>cover</h2>${cards("cover", playerpreview.COVERS)}
+    <h2>font</h2>${cards("font", playerpreview.FONTS)}
+    <p class="note">The hub colours the text itself: hubtty picks the letters, not their colour.</p>
     <h2>playing now</h2><div class="now" id="nowbox"></div><p class="note">What hubtty is sending the hub right now. It only goes to the hub, over USB; switch it off in settings.</p>
     <h2>behind it</h2>${bgRow(p)}${onHub(showRow(p))}`;
+  }
   return `<h1>Answers</h1><p>The hub's book of answers: ask it a question, tilt it, get an answer.</p>${stand("close to what the hub draws")}
     ${onHub(showRow(p))}`;
 }
@@ -270,6 +284,18 @@ function render() {
     }
     updatePanel();
   })));
+  $$("[data-player]").forEach((b) => b.addEventListener("click", async () => {
+    const look = { ...playerLook(), [b.dataset.player]: b.dataset.v };
+    lookPending = look;
+    $$(`[data-player="${b.dataset.player}"]`).forEach((x) => x.setAttribute("aria-pressed", x === b));
+    try {
+      await call("set_player_look", { look });
+      await refresh();
+    } catch (e) {
+      note(String(e));
+    }
+    lookPending = null;
+  }));
   $$("[data-digits]").forEach((b) => b.addEventListener("click", () => {
     F.style = b.dataset.digits;
     saveFace();
@@ -483,7 +509,7 @@ $$("[data-opt]").forEach((b) => b.addEventListener("click", () => call("set_opti
 
 // ---------- drawing ----------
 /** A page the hub draws itself: only what's behind it is ours. */
-function drawStock(g, p, step, ms) {
+function drawStock(g, p, step, ms, dressed) {
   const l = look();
   const frames = animFrames();
   if (p.bg && l && l.background & p.bg && frames.length) g.putImageData(frames[step % frames.length], 0, 0);
@@ -503,7 +529,7 @@ function drawStock(g, p, step, ms) {
     g.fillText("drawn by the hub", 160, 106);
     g.textAlign = "start";
   }
-  else if (p.id === "player") stock.player(g, ms, app?.send_music ? app?.status?.playing : null, npSeen.at);
+  else if (p.id === "player") playerpreview.drawPlayer(g, dressed ?? playerLook(), app?.send_music ? app?.status?.playing : null);
   else stock.answers(g);
 }
 function drawPage(g, p, ms) {
@@ -528,6 +554,12 @@ function frame(ms) {
   const big = $("#big");
   if (big) drawPage(big.getContext("2d"), PAGES.find((x) => x.id === current), ms);
   $$("[data-design] canvas").forEach((c) => face.preview(c.getContext("2d"), designEls[c.parentElement.dataset.design] || [], new Date(), 0));
+  // the player's cards: each the page with that one choice changed
+  const playerPage = PAGES.find((x) => x.id === "player");
+  $$("[data-player] canvas").forEach((c) => {
+    const b = c.parentElement;
+    drawStock(c.getContext("2d"), playerPage, Math.floor(ms / Math.max(40, G.interval)), ms, { ...playerLook(), [b.dataset.player]: b.dataset.v });
+  });
   let drawn = false; // at most one new style card a frame
   $$("[data-digits] canvas").forEach((c) => {
     const k = c.parentElement.dataset.digits, id = styleId(k);

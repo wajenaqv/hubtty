@@ -43,8 +43,8 @@ pub fn cover() -> Option<Vec<u8>> {
     None
 }
 #[cfg(not(windows))]
-pub fn text(_: &str, w: usize, h: usize, _: i32) -> Vec<u8> {
-    vec![0; w * h]
+pub fn text(s: &str, w: usize, h: usize, size: i32, _: crate::playerlook::Font, centre: bool) -> Vec<u8> {
+    crate::playerlook::pixel_text(s, w, h, size as usize, centre)
 }
 
 #[cfg(windows)]
@@ -124,7 +124,7 @@ mod win {
         })
     }
 
-    /// The cover fitted into 100x100 (black round it), as RGB565 little-endian
+    /// The cover fitted into 100x100 (black round it), as RGB, 3 bytes a pixel
     pub fn cover() -> Option<Vec<u8>> {
         let s = session()?;
         let props = s.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
@@ -147,25 +147,50 @@ mod win {
         if bgra.len() < sw * sh * 4 {
             return None;
         }
-        let mut out = vec![0u8; COVER_SIDE * COVER_SIDE * 2];
+        let mut out = vec![0u8; COVER_SIDE * COVER_SIDE * 3];
         let (ox, oy) = ((COVER_SIDE - sw) / 2, (COVER_SIDE - sh) / 2);
         for y in 0..sh {
             for x in 0..sw {
                 let p = &bgra[(y * sw + x) * 4..];
-                let (b, g, r) = (p[0] as u16, p[1] as u16, p[2] as u16);
-                let v = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
-                let o = ((oy + y) * COVER_SIDE + ox + x) * 2;
-                out[o..o + 2].copy_from_slice(&v.to_le_bytes());
+                let o = ((oy + y) * COVER_SIDE + ox + x) * 3;
+                out[o..o + 3].copy_from_slice(&[p[2], p[1], p[0]]);
             }
         }
         Some(out)
     }
 
-    /// One line of text, `size` px tall letters, left-aligned and cut with
-    /// "…" if too long, as w x h greys 0..3.
-    pub fn text(s: &str, w: usize, h: usize, size: i32) -> Vec<u8> {
+    /// JetBrains Mono, bundled (fonts/OFL.txt), made known to GDI for this
+    /// process only, once
+    fn load_fonts() {
+        use std::sync::Once;
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            for data in [&include_bytes!("../fonts/JetBrainsMono-Bold.ttf")[..], &include_bytes!("../fonts/JetBrainsMono-Medium.ttf")[..]] {
+                let mut count = 0u32;
+                // SAFETY: GDI copies the font data; the pointer and length
+                // describe a static byte array
+                unsafe {
+                    windows_sys::Win32::Graphics::Gdi::AddFontMemResourceEx(data.as_ptr() as _, data.len() as u32, std::ptr::null(), &mut count);
+                }
+            }
+        });
+    }
+
+    /// One line of text, `size` px tall letters, in `font`, centred (both
+    /// ways) or from the left, cut with "…" if too long, as w x h greys 0..3.
+    pub fn text(s: &str, w: usize, h: usize, size: i32, font: crate::playerlook::Font, centre: bool) -> Vec<u8> {
+        use crate::playerlook::Font;
         use windows_sys::Win32::Foundation::RECT;
         use windows_sys::Win32::Graphics::Gdi::*;
+        if font == Font::Pixel {
+            return crate::playerlook::pixel_text(s, w, h, size as usize, centre);
+        }
+        load_fonts();
+        let (face, weight) = match font {
+            Font::Segoe => ("Segoe UI", 600),
+            Font::Monolight => ("JetBrains Mono", 500),
+            _ => ("JetBrains Mono", 700),
+        };
         const K: usize = 4; // drawn this many times bigger, then averaged
         let (bw, bh) = (w * K, h * K);
         let mut out = vec![0u8; w * h];
@@ -194,14 +219,15 @@ mod win {
                 return out;
             }
             let old_bmp = SelectObject(dc, bmp);
-            let face: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
-            let font = CreateFontW(-(size * K as i32), 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET as u32, OUT_DEFAULT_PRECIS as u32, CLIP_DEFAULT_PRECIS as u32, ANTIALIASED_QUALITY as u32, 0, face.as_ptr());
+            let face: Vec<u16> = format!("{face}\0").encode_utf16().collect();
+            let font = CreateFontW(-(size * K as i32), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as u32, OUT_DEFAULT_PRECIS as u32, CLIP_DEFAULT_PRECIS as u32, ANTIALIASED_QUALITY as u32, 0, face.as_ptr());
             let old_font = SelectObject(dc, font);
             SetTextColor(dc, 0x00FF_FFFF);
             SetBkMode(dc, TRANSPARENT as _);
             let mut wide: Vec<u16> = s.encode_utf16().collect();
             let mut rect = RECT { left: 0, top: 0, right: bw as i32, bottom: bh as i32 };
-            DrawTextW(dc, wide.as_mut_ptr(), wide.len() as i32, &mut rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            let across = if centre { DT_CENTER } else { DT_LEFT };
+            DrawTextW(dc, wide.as_mut_ptr(), wide.len() as i32, &mut rect, across | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
             GdiFlush();
             let px = std::slice::from_raw_parts(bits as *const u8, bw * bh * 4);
             for y in 0..h {
@@ -242,7 +268,7 @@ mod tests {
         let Some(p) = p else { return println!("nothing playing") };
         println!("{:?} {}/{} ms, {} chars title, {} chars artist", p.state(), p.position_ms, p.length_ms, p.title.chars().count(), p.artist.chars().count());
         let (w, h) = crate::protocol::TITLE_SIZE;
-        let g = super::text(&p.title, w, h, 21);
+        let g = super::text(&p.title, w, h, 21, crate::playerlook::Font::Mono, true);
         for y in 0..h {
             println!("{}", (0..w).map(|x| [' ', '.', '+', '#'][g[y * w + x] as usize]).collect::<String>());
         }

@@ -3,6 +3,7 @@
 // page. This replaces HM Monitor.
 
 use crate::media;
+use crate::playerlook::{self, Layout, PlayerLook};
 use crate::protocol::{self, packet, status_report, PlayState, Status, FIRST, LAST};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,13 +51,16 @@ pub struct NowPlaying {
 pub struct Sender {
     pub options: Arc<Options>,
     pub last: Arc<Mutex<LastSent>>,
+    /// how the player page is dressed (changed from the window)
+    pub look: Arc<Mutex<PlayerLook>>,
 }
 
 impl Sender {
-    pub fn start(cpu: bool, memory: bool, music: bool) -> Sender {
+    pub fn start(cpu: bool, memory: bool, music: bool, look: PlayerLook) -> Sender {
         let s = Sender {
             options: Arc::new(Options { on: AtomicBool::new(true), cpu: AtomicBool::new(cpu), memory: AtomicBool::new(memory), music: AtomicBool::new(music) }),
             last: Arc::default(),
+            look: Arc::new(Mutex::new(look)),
         };
         let t = s.clone();
         thread::spawn(move || t.run());
@@ -131,7 +135,8 @@ impl Sender {
                 self.last.lock().unwrap().connected = false;
                 continue;
             }
-            if self.options.music.load(Ordering::Relaxed) && !player.send(dev, &mut seq) {
+            let look = *self.look.lock().unwrap();
+            if self.options.music.load(Ordering::Relaxed) && !player.send(dev, &mut seq, look) {
                 device = None;
                 self.last.lock().unwrap().connected = false;
                 continue;
@@ -157,11 +162,13 @@ struct Player {
     sent_at: Option<std::time::Instant>,
     /// the last song sent, for the window
     shown: Option<NowPlaying>,
+    /// the look it was sent in (a new one sends it all again)
+    look: Option<PlayerLook>,
 }
 
 impl Player {
-    /// Sends what's playing; false when the hub stopped answering
-    fn send(&mut self, dev: &hidapi::HidDevice, seq: &mut u16) -> bool {
+    /// Sends what's playing, dressed as `look`; false when the hub stopped answering
+    fn send(&mut self, dev: &hidapi::HidDevice, seq: &mut u16, look: PlayerLook) -> bool {
         let now = media::now().unwrap_or_default();
         self.shown = (now.state() != PlayState::Nothing).then(|| NowPlaying {
             title: now.title.clone(),
@@ -177,19 +184,36 @@ impl Player {
             dev.write(&r).is_ok()
         };
         let stale = self.sent_at.is_none_or(|t| t.elapsed().as_secs() >= 30);
-        if self.song.as_ref() != Some(&now.song()) || stale {
+        if self.song.as_ref() != Some(&now.song()) || self.look != Some(look) || stale {
             self.song = Some(now.song());
+            self.look = Some(look);
             self.sent_at = Some(std::time::Instant::now());
-            for (line, (w, h), size, text) in [(protocol::TEXT_TITLE, protocol::TITLE_SIZE, 21, &now.title), (protocol::TEXT_ARTIST, protocol::ARTIST_SIZE, 12, &now.artist)] {
+            let (tw, th) = protocol::TITLE_SIZE;
+            let (aw, ah) = protocol::ARTIST_SIZE;
+            let (sw, sh) = protocol::STRIP_SIZE;
+            let (title, artist, strip) = match look.layout {
+                // the top boxes blank; a big title and the artist across the bottom
+                Layout::Strip => (
+                    vec![0; tw * th],
+                    vec![0; aw * ah],
+                    playerlook::stack(sw, sh, &[(0, &media::text(&now.title, sw, 34, 24, look.font, true)), (36, &media::text(&now.artist, sw, 22, 14, look.font, true))]),
+                ),
+                layout => {
+                    let centre = layout == Layout::Centred;
+                    (media::text(&now.title, tw, th, 21, look.font, centre), media::text(&now.artist, aw, ah, 12, look.font, centre), vec![0; sw * sh])
+                }
+            };
+            for (line, w, greys) in [(protocol::TEXT_TITLE, tw, title), (protocol::TEXT_ARTIST, aw, artist), (protocol::TEXT_STRIP, sw, strip)] {
                 self.transfer = self.transfer.wrapping_add(1);
-                for (piece, data) in protocol::text_pieces(line, w, &media::text(text, w, h, size)) {
+                for (piece, data) in protocol::text_pieces(line, w, &greys) {
                     if !write(protocol::KIND_TEXT, self.transfer, piece, &data) {
                         return false;
                     }
                 }
             }
+            let side = protocol::COVER_SIDE;
             let cover = if now.state() == PlayState::Nothing { None } else { media::cover() };
-            let cover = cover.unwrap_or_else(|| vec![0; protocol::COVER_SIDE * protocol::COVER_SIDE * 2]);
+            let cover = playerlook::to_565(&cover.map(|c| playerlook::style_cover(&c, look.cover)).unwrap_or_else(|| vec![0; side * side * 3]));
             self.transfer = self.transfer.wrapping_add(1);
             for (piece, data) in protocol::cover_pieces(&cover) {
                 if !write(protocol::KIND_COVER, self.transfer, piece, &data) {

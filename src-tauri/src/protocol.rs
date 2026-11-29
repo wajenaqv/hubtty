@@ -214,9 +214,12 @@ pub fn playing_data(state: PlayState, position_ms: u32, length_ms: u32) -> [u8; 
 /// Which line of text a picture is for.
 pub const TEXT_TITLE: u8 = 1;
 pub const TEXT_ARTIST: u8 = 2;
+/// The bottom strip (HM Monitor put lyrics there): 320 x 60 at (0, 110)
+pub const TEXT_STRIP: u8 = 3;
 /// The title and artist pictures' sizes (the hub draws them as they come).
 pub const TITLE_SIZE: (usize, usize) = (196, 28);
 pub const ARTIST_SIZE: (usize, usize) = (196, 16);
+pub const STRIP_SIZE: (usize, usize) = (320, 60);
 
 /// A line of text as a picture of 2-bit greys (0 black .. 3 full), cut into
 /// report data: `[line, first row, rows, width u16, rows of 4 pixels a byte,
