@@ -46,6 +46,9 @@ struct GifJob {
     /// the 1 ms timer, for as long as the job lives
     _timer: FineTimer,
     started: Instant,
+    /// written into the hub's settings when it's done
+    frames: u16,
+    interval_ms: u16,
 }
 
 #[derive(Default)]
@@ -141,6 +144,27 @@ impl Hub {
     /// Changes how the hub's own pages look, by sending back its own
     /// settings with only the look's bytes changed (look.rs).
     pub fn set_look(&self, look: &crate::look::Look) -> Result<(), String> {
+        self.change_config("sent the hub its new look", |cfg| crate::look::apply(cfg, look))
+    }
+
+    /// Writes a stored animation's frame count and speed into the hub's
+    /// settings (bytes 7-10), as HM's web tool does after an upload: the
+    /// firmware draws the animation behind a page only while these say one
+    /// is stored (docs/research.md, "the page background check").
+    pub fn set_stored_animation(&self, frames: u16, interval_ms: u16) -> Result<(), String> {
+        self.change_config(&format!("told the hub it stores {frames} frames at {interval_ms} ms"), |cfg| {
+            if cfg.len() < 11 {
+                return Err("the hub's settings are too short".into());
+            }
+            cfg[7..9].copy_from_slice(&frames.to_le_bytes());
+            cfg[9..11].copy_from_slice(&interval_ms.to_le_bytes());
+            Ok(())
+        })
+    }
+
+    /// Fetches the hub's settings, lets `edit` change bytes of them, and
+    /// sends them back.
+    fn change_config(&self, done: &str, edit: impl FnOnce(&mut Vec<u8>) -> Result<(), String>) -> Result<(), String> {
         // One change at a time: each is sent in pieces, and two at once
         // would mix their pieces into a blob the hub can't use.
         let _one_at_a_time = self.look_lock.lock().unwrap();
@@ -161,7 +185,7 @@ impl Hub {
         let config = {
             let mut s = self.state.lock().unwrap();
             let Some(cfg) = s.config.as_mut() else { return Err("The hub's settings haven't arrived yet.".into()) };
-            crate::look::apply(cfg, look)?;
+            edit(cfg)?;
             cfg.clone()
         };
         let mut blob = config.clone();
@@ -178,7 +202,7 @@ impl Hub {
                 return Err("The hub isn't connected.".into());
             }
         }
-        self.log("sent the hub its new look");
+        self.log(done);
         // read it back, so the window shows what the hub really holds
         self.send(CMD_CONFIG_READ, &[]);
         Ok(())
@@ -345,10 +369,18 @@ impl Hub {
                 // a whole copy arrived: say which pages have the animation behind
                 // them (take the settings out first: logging locks the state too)
                 if copies(self) != before {
-                    let look = self.state.lock().unwrap().config.as_deref().and_then(crate::look::read);
-                    if let Some(l) = look {
+                    let cfg = self.state.lock().unwrap().config.clone();
+                    if let Some(l) = cfg.as_deref().and_then(crate::look::read) {
                         let names: Vec<&str> = [(1, "power"), (2, "bit 2"), (4, "player"), (8, "spectrum"), (16, "clock"), (32, "answers")].iter().filter(|(b, _)| l.background & b != 0).map(|(_, n)| *n).collect();
-                        self.log(format!("read the hub's settings · animation behind: {}", if names.is_empty() { "none".to_string() } else { names.join(", ") }));
+                        // the firmware draws the animation behind a page only while
+                        // it has one stored: bytes 7-8 (frames) aren't 0
+                        let cfg = cfg.unwrap_or_default();
+                        let frames = if cfg.len() > 10 { u16_at(&cfg, 7) } else { 0 };
+                        let interval = if cfg.len() > 10 { u16_at(&cfg, 9) } else { 0 };
+                        self.log(format!(
+                            "read the hub's settings · animation behind: {} · stored animation: {frames} frames, {interval} ms",
+                            if names.is_empty() { "none".to_string() } else { names.join(", ") }
+                        ));
                     }
                 }
             }
@@ -395,7 +427,7 @@ impl Hub {
         let total = data.len() as u32;
         {
             let mut s = self.state.lock().unwrap();
-            s.gif = Some(GifJob { data, session, last_activity: Instant::now(), last_keepalive: Instant::now(), _timer: FineTimer::start(), started: Instant::now() });
+            s.gif = Some(GifJob { data, session, last_activity: Instant::now(), last_keepalive: Instant::now(), _timer: FineTimer::start(), started: Instant::now(), frames, interval_ms });
             s.progress = Some(Progress { what: "gif".into(), done: 0, total, state: "sending".into() });
         }
         let mut start = Vec::with_capacity(12);
@@ -444,8 +476,10 @@ impl Hub {
                 return;
             }
             if state == 2 && received == total {
+                let mut stored = None;
                 if let Some(job) = s.gif.take() {
                     let secs = job.started.elapsed().as_secs_f32();
+                    stored = Some((job.frames, job.interval_ms));
                     drop(s);
                     self.log(format!("animation: {} KB in {secs:.0} s", total / 1024));
                     s = self.state.lock().unwrap();
@@ -454,13 +488,23 @@ impl Hub {
                     p.done = total;
                     p.state = "done".into();
                 }
-                true
+                stored
             } else {
-                false
+                None
             }
         };
-        if finished {
+        if let Some((frames, interval_ms)) = finished {
             self.send(CMD_GIF_DONE, &[]);
+            // tell the hub's settings it has an animation now (it doesn't note
+            // that itself), so it can go behind the other pages; on its own
+            // thread, as this one has to take the hub's settings in meanwhile
+            let hub = self.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(500));
+                if let Err(e) = hub.set_stored_animation(frames, interval_ms) {
+                    hub.log(format!("couldn't note the animation in the hub's settings: {e}"));
+                }
+            });
             self.show_after_upload(PAGE_GIF);
         }
     }

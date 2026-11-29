@@ -158,9 +158,45 @@ c.y.qq.com, which sends your song titles there; hubtty doesn't.
   (the player stops taking HID data during an animation upload), "GUI
   player packet timeout: cmd=0x%02X", "HID custom CRC error", "gif nor
   range error", "is_usb_port_connected = %d".
-- Not done yet: disassembling it (ARM Thumb-2) to see how each page
-  decides to draw the animation behind it, which would show why the
-  player doesn't on the HubX.
+### Disassembled (Capstone, Thumb-2; addresses in the 1.3.2 chip image)
+
+- **Settings in RAM**: a 0x1AC-byte copy of the blob at `0x20000960`
+  (same layout as the blob; factory defaults written by `data_restore_config`,
+  `0x0800E4A4`). The current page is at `0x20000048`.
+- **Firmware update**: `CMD_DFU_BEGIN` erases and writes `0xABCDEF00` at
+  `0x08007800` (the last 2 KB of the 32 KB bootloader area) and restarts;
+  the bootloader then pulls the images.
+- **Device feature table** at `0x080379F4`: one 32-byte entry per device
+  (first byte `0xB1` AudioX, `0xB2` LinkX, `0xB3` HubX), sixteen yes/no
+  features, then pointers to the device's own data. Small functions at
+  `0x0801B808`–`0x0801B8D8` return one feature each for the device it runs
+  on (`0x0801B8DC` returns the device id). Feature 1, the AudioX's audio
+  chip, decides whether the spectrum's background bit is 2 or 8.
+
+  | byte | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 |
+  |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+  | AudioX | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+  | LinkX | 0 | 1 | 1 | 1 | 1 | 1 | 0 | 1 | 1 | 1 | 0 | 1 | 1 | 1 | 0 | 0 |
+  | HubX | 0 | 1 | 0 | 0 | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 1 | 0 | 1 | 1 |
+
+- **The page background check** (`0x0801B5CC`, given a page's bit): the
+  animation goes behind a page only if all of these hold:
+  1. byte 1 of the settings has `10` in its top two bits (the 128 marker)
+     and the page's bit set;
+  2. **the stored animation's frame count (bytes 7–8) isn't 0**, and is no
+     more than the hub's maximum;
+  3. the animation is ready and no upload is running.
+
+  Pages and their bits (`0x0801B67A`, the same on every device): power 1,
+  watch face 16, animation page none, spectrum 2 on the AudioX else 8,
+  answers 32, player 4. The player picks between the animation and its own
+  built-in background picture (`0x080180B0`, the picture at `0x90002794`),
+  and starts animating it about 50 ms after the page settles (`0x08019294`).
+- **What this explained**: the hub does not note an uploaded animation's
+  frame count in its settings itself; HM's web tool writes `gif_frames`
+  and `gif_interval` into the settings after an upload. hubtty didn't, so
+  the hub said "0 frames" and drew its own backgrounds on every page, the
+  player included. Fixed: hubtty now writes them after each upload.
 
 ### Release notes (from the web tool)
 
