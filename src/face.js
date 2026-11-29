@@ -160,9 +160,14 @@ export function clockGlyphs(style, colour, width = 300, twelve = false) {
   const st = STYLES[style];
   const widest = twelve ? "88:88 PM" : "88:88";
   // (AM / PM are drawn at half size, see smallLetters)
-  const measure = (px) => [...widest].reduce((w, ch) => w + (ch === " " ? charWidth(px) : "APM".includes(ch) ? trim(st.draw(ch, px * 0.5)).width + 1 : trim(st.draw(ch, px)).width), 0);
-  let px = 10;
-  while (px > 3 && measure(px) > width) px -= 0.5;
+  // every digit takes the widest digit's width on the hub, so measure with that
+  const measure = (px) => {
+    const dw = Math.max(...[..."0123456789"].map((d) => trim(st.draw(d, px)).width));
+    return [...widest].reduce((w, ch) => w + (ch === " " ? charWidth(px) : "APM".includes(ch) ? trim(st.draw(ch, px * 0.5)).width + 1 : ch >= "0" && ch <= "9" ? dw : trim(st.draw(ch, px)).width), 0);
+  };
+  // as big as fits: the width given, and no taller than about two thirds of the screen
+  let px = st.maxPx ?? 10;
+  while (px > 3 && (measure(px) > width || st.draw("8", px).height > 108)) px -= 0.5;
   const glyphs = {};
   for (const ch of CLOCK_CHARS) glyphs[ch] = tint(ch === " " ? canvas(charWidth(px) * 2, st.draw("8", px).height) : trim(st.draw(ch, px)), colour);
   // AM / PM: the same style at about half the size, sitting on the digits' baseline

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>hubtty: more clock styles (mock)</title>
+<link rel="stylesheet" href="/src/style.css">
+<style>
+  body { padding: 24px 34px 80px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px 30px; align-items: center; margin: 14px 0 22px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 22px; }
+  .tile { border: 2px solid var(--line); padding: 10px; background: #0a0d0b; }
+  .tile.kept { border-color: var(--fg); box-shadow: 0 0 10px rgba(var(--glow), .3); }
+  .tile canvas { display: block; width: 100%; aspect-ratio: 320 / 170; background: #000; image-rendering: pixelated; }
+  .tile .head { display: flex; justify-content: space-between; align-items: baseline; margin-top: 8px; }
+  .tile .head b { color: var(--bright); }
+  .tag { color: var(--dim); font-size: 14px; }
+  #picked { color: var(--fg); }
+</style>
+</head>
+<body>
+<h1>More clock styles</h1>
+<p class="note">AfterGlow's clock styles, drawn by hubtty's own face code at the hub's size (320 x 170, shown 2x). Tick the ones to add; the first four are the ones hubtty has now. Styles that lay the whole time out at once (dial, bars, binary, words) can't go on the hub: it builds the time from one picture per character.</p>
+<div class="bar">
+  <span class="choices" id="hours"><button class="choice" data-v="24" aria-pressed="true">24 hours</button><button class="choice" data-v="12">12 hours</button></span>
+  <span id="colours"></span>
+  <span class="choices" id="tmpl"><button class="choice" data-v="clock" aria-pressed="true">clock</button><button class="choice" data-v="clockstats">clock + stats</button></span>
+</div>
+<div class="grid" id="grid"></div>
+<p class="note" style="margin-top:22px">picked: <span id="picked">none yet</span></p>
+
+<script type="module">
+import * as face from "/src/face.js";
+import { ART } from "/src/clockart.js";
+
+const OLD = Object.keys(face.STYLES);
+Object.assign(face.STYLES, ART);
+const COLOURS = ["#33ff99", "#ffb347", "#9fd8ff", "#ff78cd", "#ffffff"];
+const S = { hours: "24", colour: COLOURS[0], template: "clock", kept: new Set() };
+
+const $ = (s) => document.querySelector(s);
+$("#colours").innerHTML = COLOURS.map((c) => `<button class="sw" data-c="${c}" style="background:${c}" aria-pressed="${c === S.colour}"></button>`).join("");
+
+function draw() {
+  $("#grid").innerHTML = Object.entries(face.STYLES).map(([k, s]) => `
+    <div class="tile${S.kept.has(k) ? " kept" : ""}" data-k="${k}">
+      <canvas width="320" height="170"></canvas>
+      <div class="head"><b>${s.label}</b><span class="tag">${OLD.includes(k) ? "in hubtty now" : `<button class="check" data-keep="${k}" aria-pressed="${S.kept.has(k)}">add it</button>`}</span></div>
+    </div>`).join("");
+  for (const t of document.querySelectorAll(".tile")) {
+    const els = face.layout({ ...face.DEFAULT_FACE, template: S.template, style: t.dataset.k, colour: S.colour, hours: S.hours, place: "centre" }, []);
+    face.preview(t.querySelector("canvas").getContext("2d"), els, new Date());
+  }
+  $("#picked").textContent = S.kept.size ? [...S.kept].map((k) => face.STYLES[k].label).join(", ") : "none yet";
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.keep) S.kept.has(b.dataset.keep) ? S.kept.delete(b.dataset.keep) : S.kept.add(b.dataset.keep);
+  else if (b.dataset.c) { S.colour = b.dataset.c; document.querySelectorAll(".sw").forEach((x) => x.setAttribute("aria-pressed", x === b)); }
+  else if (b.closest("#hours")) { S.hours = b.dataset.v; b.parentElement.querySelectorAll(".choice").forEach((x) => x.setAttribute("aria-pressed", x === b)); }
+  else if (b.closest("#tmpl")) { S.template = b.dataset.v; b.parentElement.querySelectorAll(".choice").forEach((x) => x.setAttribute("aria-pressed", x === b)); }
+  else return;
+  draw();
+});
+document.fonts.ready.then(draw);
+setInterval(draw, 30_000);
+</script>
+</body>
+</html>
