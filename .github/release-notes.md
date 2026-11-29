@@ -11,9 +11,15 @@ The first release of hubtty: a small, local app for the HM Lab HubX's screen tha
 
 ## Install
 
-Download `hubtty_<version>_x64-setup.exe` below and run it. It installs for your user only (no admin).
+Paste this into PowerShell:
 
-It isn't code-signed yet, so Windows may show **"Windows protected your PC"**: choose **More info**, then **Run anyway**.
+```powershell
+irm https://raw.githubusercontent.com/wajenaqv/hubtty/main/install.ps1 | iex
+```
+
+It installs the latest release for your user only (no admin) and starts it.
+
+Or download `hubtty_<version>_x64-setup.exe` below and run it. It isn't code-signed, so then Windows shows **"Windows protected your PC"**: choose **More info**, then **Run anyway**.
 
 Close HM Monitor and HM Lab's web tool first: only one program can talk to the hub at a time.
 

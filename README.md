@@ -16,9 +16,15 @@ Unofficial and not affiliated with HM Lab. The protocol was worked out for inter
 
 ## Install
 
-Download `hubtty_<version>_x64-setup.exe` from [Releases](https://github.com/wajenaqv/hubtty/releases) and run it. It installs for your user only (no admin).
+Paste this into PowerShell (Start → type "PowerShell"):
 
-It isn't code-signed yet, so Windows may show **"Windows protected your PC"**: choose **More info**, then **Run anyway**.
+```powershell
+irm https://raw.githubusercontent.com/wajenaqv/hubtty/main/install.ps1 | iex
+```
+
+It downloads the latest release, installs it for your user only (no admin) and starts it. Read [install.ps1](install.ps1) first if you like. Run the same line again to update by hand; hubtty also updates itself from its tray menu.
+
+Or download `hubtty_<version>_x64-setup.exe` from [Releases](https://github.com/wajenaqv/hubtty/releases) and run it. It isn't code-signed, so then Windows shows **"Windows protected your PC"**: choose **More info**, then **Run anyway**. (The PowerShell line skips that, because files PowerShell downloads aren't marked as coming from the internet.)
 
 hubtty lives in the tray. Close HM Monitor and HM Lab's web tool first: only one program can talk to the hub at a time.
 
