@@ -59,6 +59,8 @@ struct State {
     /// the pieces of one still arriving.
     config: Option<Vec<u8>>,
     config_parts: Vec<Option<Vec<u8>>>,
+    /// why there's no connection, in plain words (None while connected)
+    problem: Option<String>,
 }
 
 /// Shared between the serial thread and the app's commands.
@@ -78,6 +80,7 @@ pub struct HubState {
     pub available_pages: u16,
     /// How the hub's own pages look (its settings); None until they arrive.
     pub look: Option<crate::look::Look>,
+    pub problem: Option<String>,
     pub progress: Option<Progress>,
     pub log: Vec<String>,
 }
@@ -99,6 +102,7 @@ impl Hub {
             page: s.page,
             available_pages: s.available_pages,
             look: s.config.as_deref().and_then(crate::look::read),
+            problem: s.problem.clone(),
             progress: s.progress.clone(),
             log: s.log.iter().rev().cloned().collect(),
         }
@@ -188,28 +192,43 @@ impl Hub {
     // ---------- the serial thread ----------
 
     fn serial_loop(&self) {
+        let mut last_problem = String::new();
         loop {
-            match find_port() {
-                Some(name) => {
-                    if let Err(e) = self.run_port(&name) {
+            let problem = match find_port() {
+                Some(name) => match self.run_port(&name) {
+                    Err(Opening::Busy) => format!("another program is using the hub ({name}). Close HM's web tool, or anything else that talks to it."),
+                    Err(Opening::Failed(e)) => format!("can't open the hub ({name}): {e}"),
+                    Err(Opening::Lost(e)) => {
                         self.log(format!("lost the hub: {e}"));
+                        String::new()
                     }
-                    self.disconnected();
-                }
-                None => {}
+                    Ok(()) => String::new(),
+                },
+                None => "the hub isn't plugged in (or Windows hasn't found it yet).".to_string(),
+            };
+            self.disconnected();
+            if problem != last_problem && !problem.is_empty() {
+                self.log(&problem);
             }
+            self.state.lock().unwrap().problem = (!problem.is_empty()).then(|| problem.clone());
+            last_problem = problem;
             thread::sleep(Duration::from_secs(2));
         }
     }
 
-    fn run_port(&self, name: &str) -> Result<(), String> {
-        let mut port = serialport::new(name, 115_200)
-            .timeout(Duration::from_millis(50))
-            .open()
-            .map_err(|e| format!("can't open {name}: {e}"))?;
+    fn run_port(&self, name: &str) -> Result<(), Opening> {
+        let mut port = serialport::new(name, 115_200).timeout(Duration::from_millis(50)).open().map_err(|e| {
+            // Windows says "access denied" when another program has the port open
+            if matches!(e.kind(), serialport::ErrorKind::Io(std::io::ErrorKind::PermissionDenied)) || e.to_string().to_lowercase().contains("denied") {
+                Opening::Busy
+            } else {
+                Opening::Failed(e.to_string())
+            }
+        })?;
+        self.state.lock().unwrap().problem = None;
         // DTR on: the hub's USB serial only talks once a program has the port open
         let _ = port.write_data_terminal_ready(true);
-        let writer = port.try_clone().map_err(|e| e.to_string())?;
+        let writer = port.try_clone().map_err(|e| Opening::Failed(e.to_string()))?;
         *self.writer.lock().unwrap() = Some(writer);
         self.state.lock().unwrap().port_name = Some(name.to_string());
         self.log(format!("connected on {name}"));
@@ -219,11 +238,9 @@ impl Hub {
         let mut buf = [0u8; 4096];
         let mut last_hello = Instant::now();
         loop {
-            // On Windows a read waits until its buffer is full or the timeout
-            // passes, so ask for exactly what has arrived (at least one byte,
-            // which returns as soon as the hub says anything). Reading a fixed
-            // 4 KB added ~100 ms to every reply and made faces crawl.
-            let waiting = port.bytes_to_read().map_err(|e| e.to_string())? as usize;
+            // Read what has arrived (at least one byte, which waits for the hub
+            // to say something, up to the 50 ms timeout).
+            let waiting = port.bytes_to_read().map_err(|e| Opening::Lost(e.to_string()))? as usize;
             let want = waiting.clamp(1, buf.len());
             match port.read(&mut buf[..want]) {
                 Ok(0) => {}
@@ -233,7 +250,7 @@ impl Hub {
                     }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
-                Err(e) => return Err(e.to_string()),
+                Err(e) => return Err(Opening::Lost(e.to_string())),
             }
             // no reply to hello yet: ask again now and then
             if self.state.lock().unwrap().info.is_none() && last_hello.elapsed() > Duration::from_secs(3) {
@@ -430,8 +447,12 @@ impl Hub {
         let (tx, rx): (Sender<[u8; PAYLOAD_LEN]>, Receiver<[u8; PAYLOAD_LEN]>) = channel();
         self.state.lock().unwrap().waiters.push((cmd, tx));
         for _ in 0..4 {
+            let w = Instant::now();
             if !self.send(cmd, payload) {
                 return Err("The hub isn't connected.".into());
+            }
+            if w.elapsed() > Duration::from_millis(15) {
+                self.log(format!("writing command {cmd} took {:?}", w.elapsed()));
             }
             let deadline = Instant::now() + Duration::from_millis(1800);
             loop {
@@ -488,6 +509,9 @@ impl Hub {
         check(self.request(CMD_FACE_BEGIN, &begin, reply_for(1, 0))?)?;
 
         let mut offset = 0usize;
+        let started = Instant::now();
+        let mut slowest = Duration::ZERO;
+        let mut pieces = 0u32;
         while offset < face.len() {
             let n = (face.len() - offset).min(240);
             let mut chunk = Vec::with_capacity(10 + n);
@@ -495,9 +519,16 @@ impl Hub {
             chunk.extend_from_slice(&(offset as u32).to_le_bytes());
             chunk.extend_from_slice(&(n as u16).to_le_bytes());
             chunk.extend_from_slice(&face[offset..offset + n]);
+            let t = Instant::now();
             check(self.request(CMD_FACE_CHUNK, &chunk, reply_for(1, (offset + n) as u32))?)?;
+            slowest = slowest.max(t.elapsed());
+            pieces += 1;
             offset += n;
             self.set_progress("face", offset as u32, total, "sending");
+            if pieces % 200 == 0 {
+                let avg = started.elapsed() / pieces;
+                self.log(format!("face: {pieces} pieces, {avg:?} each on average, slowest {slowest:?}"));
+            }
         }
         check(self.request(CMD_FACE_FINISH, &token.to_le_bytes(), reply_for(2, total))?)
             .inspect_err(|_| {
@@ -508,6 +539,16 @@ impl Hub {
     fn set_progress(&self, what: &str, done: u32, total: u32, state: &str) {
         self.state.lock().unwrap().progress = Some(Progress { what: what.into(), done, total, state: state.into() });
     }
+}
+
+/// How a connection to the hub ended.
+enum Opening {
+    /// another program has the port open
+    Busy,
+    /// it couldn't be opened for another reason
+    Failed(String),
+    /// it was open and then went away (unplugged)
+    Lost(String),
 }
 
 /// The hub's serial port, found by its USB IDs.

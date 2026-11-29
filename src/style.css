@@ -65,7 +65,9 @@ h2 { font-size: 18px; font-weight: 700; color: var(--accent); margin: 24px 0 10p
 .btn::before { content: "[ "; color: var(--dim); }
 .btn::after { content: " ]"; color: var(--dim); }
 .btn:hover { color: var(--bright); text-shadow: 0 0 6px rgba(var(--glow), .5); }
-.btn.go { color: var(--bright); font-size: 20px; font-weight: 700; text-shadow: 0 0 8px rgba(var(--glow), .5); }
+/* buttons in a row share one size; the main one stands out by colour only */
+.actions .btn { font-size: 18px; font-weight: 700; }
+.btn.go { color: var(--bright); text-shadow: 0 0 8px rgba(var(--glow), .5); }
 .btn:disabled { color: var(--dim); cursor: default; text-shadow: none; }
 .actions { margin-top: 22px; display: flex; gap: 20px; align-items: baseline; flex-wrap: wrap; }
 details { margin-top: 18px; max-width: 760px; }
