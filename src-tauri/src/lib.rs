@@ -140,12 +140,13 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let status = MenuItem::with_id(app, "status", "looking for the hub…", false, None::<&str>)?;
     let show = Submenu::with_items(
         app,
-        "Show",
+        "Show on the hub",
         true,
         &[
-            &MenuItem::with_id(app, "page-3", "Watch face", true, None::<&str>)?,
-            &MenuItem::with_id(app, "page-4", "GIF", true, None::<&str>)?,
+            &MenuItem::with_id(app, "page-3", "Clock", true, None::<&str>)?,
+            &MenuItem::with_id(app, "page-4", "Animation", true, None::<&str>)?,
             &MenuItem::with_id(app, "page-2", "Power", true, None::<&str>)?,
+            &MenuItem::with_id(app, "page-5", "Spectrum", true, None::<&str>)?,
         ],
     )?;
     let autostart = CheckMenuItem::with_id(app, "autostart", "Start at login", true, app.autolaunch().is_enabled().unwrap_or(false), None::<&str>)?;
@@ -195,10 +196,12 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     std::thread::spawn(move || loop {
         let hub = app2.state::<hub::Hub>().snapshot();
         let sent = app2.state::<status::Sender>().last.lock().unwrap().clone();
-        let line = match (hub.connected, sent.connected) {
-            (_, true) => "HubX · sending time".to_string(),
-            (true, false) => "HubX · not sending time".to_string(),
-            (false, false) => "looking for the hub…".to_string(),
+        let line = match (hub.connected, sent.connected, hub.problem.is_some()) {
+            (_, true, _) => "HubX connected · sending the time".to_string(),
+            (true, false, _) => "HubX connected · not sending the time".to_string(),
+            (false, false, true) if hub.problem.as_deref().unwrap_or("").starts_with("another") => "the hub is busy: another program has it".to_string(),
+            (false, false, true) => "the hub isn't plugged in".to_string(),
+            (false, false, false) => "looking for the hub…".to_string(),
         };
         let _ = status.set_text(&line);
         let _ = tray.set_tooltip(Some(format!("hubtty: {line}")));

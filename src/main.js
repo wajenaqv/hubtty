@@ -46,7 +46,9 @@ async function refresh() {
   const showingNow = PAGES.find((p) => p.p === h?.page);
   $("#status").innerHTML = conn
     ? `<b>HubX connected</b> · ${sending ? "sending the time" : '<span class="warn">not sending the time</span>'}${showingNow ? ` · showing: ${showingNow.name.toLowerCase()}` : ""}`
-    : "looking for the hub…";
+    : h?.problem
+      ? `<span class="warn">${h.problem}</span>`
+      : "looking for the hub…";
   $("#status").classList.toggle("off", !conn);
   for (const p of PAGES) {
     const on = isOn(p);
@@ -360,6 +362,13 @@ async function sendAnim() {
     note(String(e));
   }
 }
+
+// ---------- first run: say where hubtty lives ----------
+if (!localStorage.getItem("hubtty:welcomed")) $("#welcome").hidden = false;
+$("#welcome-ok").addEventListener("click", () => {
+  localStorage.setItem("hubtty:welcomed", "1");
+  $("#welcome").hidden = true;
+});
 
 // ---------- settings drawer ----------
 $("#open-settings").addEventListener("click", () => ($("#drawer").hidden = false));
