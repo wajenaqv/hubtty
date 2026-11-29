@@ -49,7 +49,7 @@ A request that gets no reply is sent again after 1.8 s, up to 4 times.
 
 ### Settings
 
-The hub's settings are one blob covering everything (language, brightness, screen direction, EQ, lighting, …), so hubtty only ever changes a byte of the blob the hub sent and sends it all back. The pages the hub steps through when tilted sit after a marker byte `166`: one byte of enabled pages (bit n = page n; `252` = pages 2–7 all on, answers is bit 6), then the six pages in order. The hub keeps the change across restarts.
+The hub's settings are one blob covering everything (language, brightness, screen direction, EQ, lighting, …), so hubtty only ever changes a byte of the blob the hub sent and sends it all back. The pages the hub steps through when tilted sit after a marker byte `166`: one byte of enabled pages (bit n = page n; `252` = pages 2–7 all on, answers is bit 6), then the six pages in order. The hub keeps the change across restarts. Byte 1 is `128 |` the pages with your animation behind them (from HM's tool: 1 power, 2 spectrum on the AudioX, 4 player, 8 spectrum, 16 watch face, 32 answers). The HubX (firmware 1.3.2) keeps the player bit but never draws the animation behind its player page. The power page style (the byte before the tilt switch, two before the marker) exists only on the AudioX: a HubX resets it.
 
 ### GIF data
 
