@@ -12,3 +12,4 @@ tools/firmware/node_modules/
 
 # the in-app update key (docs/releasing.md): never committed
 *.key
+*.key.pub
