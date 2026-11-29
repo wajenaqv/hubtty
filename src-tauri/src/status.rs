@@ -23,6 +23,9 @@ pub struct Options {
     pub memory: AtomicBool,
     /// what's playing, for the player page
     pub music: AtomicBool,
+    /// the face on the hub is hubtty's power face: its CPU, memory and
+    /// weekday slots show the ports instead (see ports_status)
+    pub ports_face: AtomicBool,
 }
 
 /// The last report, for the window.
@@ -34,6 +37,8 @@ pub struct LastSent {
     pub memory: u8,
     /// what the player page was last sent (None: nothing playing, or not sending music)
     pub playing: Option<NowPlaying>,
+    /// what's in the hub's ports (None: not known, e.g. not on Windows)
+    pub ports: Option<crate::ports::Ports>,
 }
 
 /// What's playing, for the window.
@@ -56,9 +61,15 @@ pub struct Sender {
 }
 
 impl Sender {
-    pub fn start(cpu: bool, memory: bool, music: bool, look: PlayerLook) -> Sender {
+    pub fn start(cpu: bool, memory: bool, music: bool, ports_face: bool, look: PlayerLook) -> Sender {
         let s = Sender {
-            options: Arc::new(Options { on: AtomicBool::new(true), cpu: AtomicBool::new(cpu), memory: AtomicBool::new(memory), music: AtomicBool::new(music) }),
+            options: Arc::new(Options {
+                on: AtomicBool::new(true),
+                cpu: AtomicBool::new(cpu),
+                memory: AtomicBool::new(memory),
+                music: AtomicBool::new(music),
+                ports_face: AtomicBool::new(ports_face),
+            }),
             last: Arc::default(),
             look: Arc::new(Mutex::new(look)),
         };
@@ -117,7 +128,7 @@ impl Sender {
             let memory = if self.options.memory.load(Ordering::Relaxed) { ((100 * sys.used_memory()) / total) as u8 } else { 0 };
             let now = chrono::Local::now();
             use chrono::{Datelike, Timelike};
-            let status = Status {
+            let mut status = Status {
                 cpu,
                 memory,
                 ram_mb: (total / (1024 * 1024)) as u32,
@@ -128,6 +139,12 @@ impl Sender {
                 minute: now.minute() as u8,
                 second: now.second() as u8,
             };
+            let ports = crate::ports::now();
+            if self.options.ports_face.load(Ordering::Relaxed) {
+                if let Some(p) = &ports {
+                    ports_status(&mut status, p);
+                }
+            }
             let report = status_report(seq, &status);
             seq = seq.wrapping_add(1);
             if dev.write(&report).is_err() {
@@ -141,9 +158,21 @@ impl Sender {
                 self.last.lock().unwrap().connected = false;
                 continue;
             }
-            *self.last.lock().unwrap() = LastSent { connected: true, time: now.format("%H:%M:%S").to_string(), cpu, memory, playing: if self.options.music.load(Ordering::Relaxed) { player.shown.clone() } else { None } };
+            *self.last.lock().unwrap() = LastSent { connected: true, time: now.format("%H:%M:%S").to_string(), cpu, memory, playing: if self.options.music.load(Ordering::Relaxed) { player.shown.clone() } else { None }, ports };
         }
     }
+}
+
+/// The power face has no CPU, memory or date on it: those slots draw the
+/// ports instead, with pictures for 0 (empty) and 1 (in use). The hub draws
+/// CPU and memory as plain numbers (capped at 100) and the weekday from the
+/// date, so: CPU = the top port, memory = the bottom one, and a Sunday or a
+/// Monday = the left one. Checked on the hub with live_port_test (hub.rs).
+pub fn ports_status(s: &mut Status, p: &crate::ports::Ports) {
+    s.cpu = p.top.is_some() as u8;
+    s.memory = p.bottom.is_some() as u8;
+    // 2026-11-29 was a Sunday, 2026-11-30 a Monday
+    (s.year, s.month, s.day) = (2026, 11, if p.left.is_some() { 30 } else { 29 });
 }
 
 fn open_hub(api: &mut hidapi::HidApi) -> Option<hidapi::HidDevice> {

@@ -10,6 +10,7 @@ mod audio;
 mod look;
 mod media;
 mod playerlook;
+mod ports;
 mod protocol;
 mod status;
 
@@ -30,6 +31,9 @@ struct Settings {
     /// how the player page is dressed
     #[serde(default)]
     player_look: playerlook::PlayerLook,
+    /// the face last put on the hub is the power face (see status::ports_status)
+    #[serde(default)]
+    ports_face: bool,
 }
 
 fn yes() -> bool {
@@ -38,7 +42,7 @@ fn yes() -> bool {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { send_cpu: true, send_memory: true, send_music: true, player_look: playerlook::PlayerLook::default() }
+        Settings { send_cpu: true, send_memory: true, send_music: true, player_look: playerlook::PlayerLook::default(), ports_face: false }
     }
 }
 
@@ -102,14 +106,19 @@ async fn send_gif(hub: tauri::State<'_, hub::Hub>, request: tauri::ipc::Request<
     hub.send_gif(data.clone(), frames, interval)
 }
 
-/// The body is an HMFACE1 file built by the window.
+/// The body is an HMFACE1 file built by the window; the header "ports" is
+/// "1" for the power face, whose CPU, memory and date slots show the ports.
 #[tauri::command]
-async fn send_face(hub: tauri::State<'_, hub::Hub>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+async fn send_face(app: AppHandle, hub: tauri::State<'_, hub::Hub>, sender: tauri::State<'_, status::Sender>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err("expected raw bytes".into()) };
+    let ports = request.headers().get("ports").and_then(|v| v.to_str().ok()) == Some("1");
     let face = data.clone();
     let hub = hub.inner().clone();
     // the upload waits on the hub's replies, so it runs off the main thread
-    tauri::async_runtime::spawn_blocking(move || hub.send_face(face)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || hub.send_face(face)).await.map_err(|e| e.to_string())??;
+    sender.options.ports_face.store(ports, Ordering::Relaxed);
+    save(&app, &sender);
+    Ok(())
 }
 
 #[tauri::command]
@@ -131,6 +140,7 @@ fn save(app: &AppHandle, sender: &status::Sender) {
         send_memory: sender.options.memory.load(Ordering::Relaxed),
         send_music: sender.options.music.load(Ordering::Relaxed),
         player_look: *sender.look.lock().unwrap(),
+        ports_face: sender.options.ports_face.load(Ordering::Relaxed),
     });
 }
 
@@ -252,7 +262,7 @@ pub fn run() {
         .setup(|app| {
             let settings = load_settings(app.handle());
             app.manage(hub::Hub::start());
-            app.manage(status::Sender::start(settings.send_cpu, settings.send_memory, settings.send_music, settings.player_look));
+            app.manage(status::Sender::start(settings.send_cpu, settings.send_memory, settings.send_music, settings.ports_face, settings.player_look));
             build_tray(app.handle())?;
             // development builds open the window straight away
             #[cfg(debug_assertions)]

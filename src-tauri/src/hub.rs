@@ -703,6 +703,33 @@ pub fn page_name(page: u8) -> &'static str {
 
 #[cfg(test)]
 mod live_tests {
+    /// Puts a face on the hub and runs hubtty's own sender with the power
+    /// face's port mode on for a few minutes, like the app would:
+    /// HUBTTY_FACE=path cargo test --lib live_power_face -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn live_power_face() {
+        let face = std::fs::read(std::env::var("HUBTTY_FACE").expect("HUBTTY_FACE")).unwrap();
+        let sender = crate::status::Sender::start(true, true, false, true, Default::default());
+        let hub = super::Hub::start();
+        for _ in 0..40 {
+            if hub.snapshot().info.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        println!("upload: {:?}", hub.send_face(face));
+        let mut last = None;
+        for _ in 0..240 {
+            let ports = sender.last.lock().unwrap().ports.clone();
+            if ports != last {
+                println!("{:?}", ports);
+                last = ports;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    }
+
     /// Sends a test watch face and then status reports with chosen numbers,
     /// to see how the hub draws CPU, memory and the weekday (can they carry
     /// other things, like which ports are in use?).

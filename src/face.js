@@ -270,7 +270,7 @@ export const FACE_TEMPLATES = {
   clock: { label: "clock", note: "The time in a digit style, with the date (and weekday, CPU, memory if you like) under it." },
   stats: { label: "stats", note: "Terminal lines: the time, then CPU, memory and USB voltage that the hub fills in each second." },
   rings: { label: "rings", note: "The hub's own ring gauges for CPU and memory, with the time and date between them." },
-  power: { label: "power", note: "USB voltage big, in place of the stock power page. The hub gives faces the voltage only, not current or watts." },
+  power: { label: "power", note: "hubtty's own power page: a circuit board with the live USB voltage on a chip, and a pad at each port that lights while something is plugged in (hubtty watches the ports and tells the hub). Always on black. While it's on the hub, its CPU, memory and date slots carry the ports. No watts or amps: nothing reports those." },
   clockstats: { label: "clock + stats", note: "The time big, with CPU, memory and voltage in a line under it." },
 };
 
@@ -284,7 +284,8 @@ function dim(colour) {
  * `background` is a list of ImageData frames (or empty for black). */
 export function layout(face, background = []) {
   const els = [];
-  if (background.length) {
+  // the power face is a circuit on black: no animation behind it
+  if (background.length && face.template !== "power") {
     els.push({
       type: TYPE.image, x: 0, y: 0, w: 320, h: 170, format: 0, align: 1, interval: 160, role: 1,
       images: background.map((f, i) => {
@@ -374,15 +375,140 @@ function ringsFace(face) {
   return els;
 }
 
+/** The power face: a circuit board like AfterGlow's, drawn for the HubX's
+ * ports (input on the right, USB-C at the top and bottom, USB-A on the left).
+ * A chip in the middle shows the live voltage; a pad at each output lights
+ * while something is plugged in. The hub gives faces no port data, so
+ * hubtty sends it in the CPU (top), memory (bottom) and weekday (left)
+ * slots, and the "digits" here are pictures: 0 = empty, 1 = in use
+ * (src-tauri/src/status.rs ports_status). */
+const PAD = 22;
+const PADS = { top: [175, 12], bottom: [175, 158], left: [14, 78] };
+const CHIP = [124, 58, 92, 50];
+
+function pad(colour, lit) {
+  const c = canvas(PAD, PAD), g = c.getContext("2d");
+  g.beginPath();
+  g.roundRect(5, 5, 12, 12, 3);
+  if (lit) {
+    g.shadowColor = colour;
+    g.shadowBlur = 7;
+    g.fillStyle = colour;
+    g.fill();
+    g.shadowBlur = 0;
+    g.fillStyle = "rgba(255,255,255,.75)";
+    g.fillRect(9, 9, 4, 4);
+  } else {
+    g.fillStyle = "#000";
+    g.fill();
+    g.strokeStyle = colour;
+    g.lineWidth = 1.5;
+    g.stroke();
+  }
+  return c;
+}
+
+const circuitCache = new Map();
+function circuitPicture(c, d) {
+  const key = c + d;
+  if (circuitCache.has(key)) return circuitCache.get(key);
+  const out = canvas(320, 170), g = out.getContext("2d");
+  g.fillStyle = "#000";
+  g.fillRect(0, 0, 320, 170);
+  const [cx, cy, cw, ch] = CHIP;
+  const line = (pts, colour, width = 2, glow = 0) => {
+    g.save();
+    g.strokeStyle = colour;
+    g.lineWidth = width;
+    g.lineJoin = "round";
+    g.shadowColor = colour;
+    g.shadowBlur = glow;
+    g.beginPath();
+    pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+    g.stroke();
+    g.restore();
+  };
+  // the input: a bus of two traces from the right edge, lit
+  line([[320, 85], [282, 85], [270, 73], [cx + cw, 73]], c, 2, 5);
+  line([[320, 97], [282, 97], [270, 93], [cx + cw, 93]], c, 2, 5);
+  // the outputs, out to each port's pad
+  line([[150, cy], [150, 36], [175, 20], [175, 0]], d);
+  line([[150, cy + ch], [150, 134], [175, 150], [175, 170]], d);
+  line([[cx, 78], [44, 78], [0, 78]], d);
+  // a side trace or two, so it reads as a board
+  line([[cx + 20, cy + ch], [cx + 20, 140], [100, 160], [60, 160]], d, 1.5);
+  line([[cx + cw - 16, cy], [cx + cw - 16, 30], [236, 16], [290, 16]], d, 1.5);
+  for (const [x, y] of [[282, 85], [282, 97], [150, 36], [150, 134], [44, 78], [60, 160], [290, 16]]) {
+    g.strokeStyle = d;
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.arc(x, y, 3, 0, Math.PI * 2);
+    g.stroke();
+  }
+  // the chip: pins, a black body, a glowing outline, its part number
+  g.fillStyle = d;
+  for (let i = 0; i < 6; i++) {
+    g.fillRect(cx + 10 + i * 14, cy - 4, 5, 4);
+    g.fillRect(cx + 10 + i * 14, cy + ch, 5, 4);
+  }
+  g.fillStyle = "#000";
+  g.fillRect(cx, cy, cw, ch);
+  g.save();
+  g.shadowColor = c;
+  g.shadowBlur = 8;
+  g.strokeStyle = c;
+  g.lineWidth = 1.5;
+  g.strokeRect(cx + 0.5, cy + 0.5, cw - 1, ch - 1);
+  g.restore();
+  const label = (text, x, y, colour, align = "left", px = 10) => {
+    g.font = FONT(px, 500);
+    g.fillStyle = colour;
+    g.textAlign = align;
+    g.textBaseline = "middle";
+    g.fillText(text, x, y);
+    g.textAlign = "left";
+  };
+  label("VBUS · AG-01", cx + cw / 2, cy + ch - 10, d, "center", 8);
+  label("usb-c", 162, 12, d, "right");
+  label("usb-a", 8, 98, d);
+  label("usb-c", 162, 158, d, "right");
+  label("in", 312, 68, c, "right");
+  circuitCache.set(key, out);
+  return out;
+}
+
+/** A port's slot: CPU or memory as "###" (a one-digit number is drawn in the
+ * last cell), or the weekday as one picture (Sunday = empty, Monday = in use). */
+function portEl(which, type, c, d) {
+  const [px, py] = PADS[which];
+  const on = pad(c, true), off = pad(d, false);
+  if (type === TYPE.weekday) {
+    const images = [0, 1, 2, 3, 4, 5, 6].map((i) => ({ code: 57344 + i, canvas: i === 1 ? on : off }));
+    images.push({ code: 57351, canvas: off });
+    return { type, format: 0, align: 0, interval: 100, role: 0, x: px - PAD / 2, y: py - PAD / 2, w: PAD, h: PAD, images, port: which };
+  }
+  const images = [];
+  for (let k = 0; k < 10; k++) images.push({ code: 48 + k, canvas: k === 1 ? on : off });
+  images.push({ code: 32, canvas: canvas(PAD, PAD) }, { code: 37, canvas: canvas(PAD, PAD) });
+  return { type, format: 2, align: 0, interval: 100, role: 0, x: px - PAD / 2 - 2 * PAD, y: py - PAD / 2, w: 3 * PAD, h: PAD, images, port: which };
+}
+
 function powerFace(face) {
   const c = face.colour, d = dim(face.colour);
-  const els = [
-    labelEl("usb", d, 12, 20, 22),
-    textEl(TYPE.voltage, 0, voltageGlyphs(c, 44), 20, 44),
-    textEl(TYPE.clock, hoursFormat(face), timeGlyphs(d, 12), 306, 22, 2),
+  const [cx, cy, cw] = CHIP;
+  return [
+    { type: TYPE.image, x: 0, y: 0, w: 320, h: 170, format: 0, align: 1, interval: 1000, role: 1, images: [{ code: 0, canvas: circuitPicture(c, d) }] },
+    textEl(TYPE.voltage, 0, voltageGlyphs("#ffffff", 17), cx + cw / 2, cy + 8, 1),
+    portEl("top", TYPE.cpu, c, d),
+    portEl("bottom", TYPE.memory, c, d),
+    portEl("left", TYPE.weekday, c, d),
   ];
-  if (showDate(face)) els.push(textEl(TYPE.date, dateFormat(face), dateGlyphs(d, 11), 306, 40, 2));
-  return els;
+}
+
+/** What the preview shows in the ports (the window passes in what Windows sees). */
+let previewPorts = { top: null, bottom: "a keyboard", left: "a receiver" };
+export function setPreviewPorts(p) {
+  if (p) previewPorts = p;
 }
 
 function clockStatsFace(face) {
@@ -496,6 +622,8 @@ export function preview(ctx, els, now = new Date(), frame = 0) {
       if (e.format === 2) h = h % 12 || 12;
       text = `${p(h)}:${p(now.getMinutes())}` + (e.format === 2 ? (now.getHours() < 12 ? " AM" : " PM") : "");
     } else if (e.type === TYPE.date) text = e.format === 1 ? `${p(now.getDate())}-${p(now.getMonth() + 1)}-${now.getFullYear()}` : `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+    else if (e.port && e.type === TYPE.weekday) text = String.fromCharCode(57344 + (previewPorts[e.port] ? 1 : 0));
+    else if (e.port) text = previewPorts[e.port] ? "  1" : "  0";
     else if (e.type === TYPE.weekday) text = String.fromCharCode(57344 + now.getDay());
     else if (e.type === TYPE.voltage) text = e.format === 1 ? "VBUS  5.08 V" : " 5.08 V";
     else text = e.type === TYPE.cpu ? " 23%" : " 41%";

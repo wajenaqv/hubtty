@@ -52,6 +52,7 @@ async function refresh() {
     app = null;
   }
   // when the song's position was read, so the preview's bar moves on between reads
+  face.setPreviewPorts(app?.status?.ports);
   const np = app?.status?.playing;
   if (np && (np.position_ms !== npSeen.pos || np.title !== npSeen.title)) Object.assign(npSeen, { pos: np.position_ms, title: np.title, at: performance.now() });
   const h = hub(), conn = !!h?.connected, sending = !!app?.status?.connected;
@@ -230,7 +231,12 @@ function panel(p) {
   const stand = (cap) => `<div class="big"><canvas id="big" width="320" height="170"></canvas><div class="cap">${cap}</div></div>`;
   const onHub = (rows) => `<h2>on the hub</h2>${rows}${stockNote}<div class="actions">${nowBtn}</div>`;
   if (p.id === "power") return `<h1>Power</h1><p>The hub's ports and how much power each one gives.</p>${stand("close to what the hub draws: the numbers are its own")}
-    <h2>behind it</h2>${bgRow(p)}${onHub(showRow(p))}`;
+    <h2>behind it</h2>${bgRow(p)}${onHub(showRow(p))}
+    <h2>hubtty's own power page</h2>
+    <div class="big"><canvas id="ownpower" width="320" height="170"></canvas><div class="cap">a circuit board with the live voltage; a pad lights at each port in use</div></div>
+    <p class="note" id="portsline">${portsLine()}</p>
+    <p class="note">It goes in the watch face slot, so it takes the clock's place (tilt the hub to reach it). The hub doesn't say how much power each port gives, so it shows which ports are in use instead, from what Windows sees.</p>
+    <div class="actions"><button class="btn go" data-send-power>put hubtty's power page on the hub</button><span class="note" id="sendnote">takes a few seconds</span></div>`;
   if (p.id === "spectrum") return `<h1>Spectrum</h1><p>Music bars the hub draws itself, moving to whatever this computer plays (hubtty listens to the speakers, never the microphone, and keeps nothing).</p>${stand("drawn by the hub · this is only a stand-in")}
     <h2>style</h2><div class="row"><span>style</span>${choice("spectrum_style", SPECTRA.map((s, i) => [String(i + 1), s]), look()?.spectrum_style)}</div>
     <h2>behind it</h2>${bgRow(p)}${onHub(showRow(p))}`;
@@ -302,6 +308,7 @@ function render() {
     drawFace();
     render();
   }));
+  $("[data-send-power]")?.addEventListener("click", sendPower);
   $$("[data-design]").forEach((b) => b.addEventListener("click", () => {
     F.template = b.dataset.design;
     saveFace();
@@ -353,6 +360,8 @@ function note(text) {
 function updatePanel() {
   const p = PAGES.find((x) => x.id === current);
   if (!p) return;
+  const pl = $("#portsline");
+  if (pl) pl.innerHTML = portsLine();
   const l = look();
   const show = $("[data-show]");
   if (show) {
@@ -418,10 +427,26 @@ async function sendClock() {
   sentHere.face = true;
   note("starting…");
   try {
-    await call("send_face", bytes);
+    await call("send_face", bytes, { headers: { ports: F.template === "power" ? "1" : "0" } });
   } catch (e) {
     note(String(e));
   }
+}
+
+/** Puts hubtty's own power page (the power face) on the hub, keeping the clock's other choices. */
+async function sendPower() {
+  F.template = "power";
+  saveFace();
+  drawFace();
+  return sendClock();
+}
+
+/** What's in each of the hub's ports, in words, for the Power page. */
+function portsLine() {
+  const p = app?.status?.ports;
+  if (!p) return "hubtty can't see the hub's ports right now.";
+  const one = (name, v) => `<b>${name}</b> ${v ? v : "empty"}`;
+  return [one("top usb-c", p.top), one("left usb-a", p.left), one("bottom usb-c", p.bottom)].join(" · ");
 }
 async function sendAnim() {
   const frames = animFrames();
@@ -553,6 +578,8 @@ function frame(ms) {
   for (const p of PAGES) drawPage(p.el.querySelector("canvas").getContext("2d"), p, ms);
   const big = $("#big");
   if (big) drawPage(big.getContext("2d"), PAGES.find((x) => x.id === current), ms);
+  const own = $("#ownpower");
+  if (own) face.preview(own.getContext("2d"), designEls.power || [], new Date(), 0);
   $$("[data-design] canvas").forEach((c) => face.preview(c.getContext("2d"), designEls[c.parentElement.dataset.design] || [], new Date(), 0));
   // the player's cards: each the page with that one choice changed
   const playerPage = PAGES.find((x) => x.id === "player");
