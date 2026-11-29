@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>hubtty: hub look (mock)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  /* Mock only: nothing talks to the hub. */
+  :root { --bg:#000; --panel:#050806; --line:#1d3328; --fg:#33ff99; --dim:#4d8f6e; --accent:#7dffc0; --bright:#fff; --warn:#ffb347; --glow:51,255,153; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.5 "JetBrains Mono","Cascadia Mono",Consolas,monospace; font-variant-ligatures:none; }
+  body { display:grid; grid-template-columns:200px 1fr; min-height:100vh; }
+  nav { border-right:1px solid var(--line); padding:18px 14px; display:flex; flex-direction:column; gap:2px; }
+  .logo { font-size:18px; font-weight:700; margin:2px 0 20px 4px; text-shadow:0 0 8px rgba(var(--glow),.5); }
+  nav button { all:unset; cursor:pointer; padding:3px 6px; color:var(--dim); }
+  nav button::before { content:"  "; white-space:pre; }
+  nav button[aria-current] { color:var(--fg); text-shadow:0 0 6px rgba(var(--glow),.45); }
+  nav button[aria-current]::before { content:"> "; }
+  nav .new::after { content:" new"; color:var(--warn); font-size:11px; }
+  main { padding:22px 28px 60px; max-width:1100px; }
+  h1 { font-size:13px; font-weight:400; color:var(--dim); margin:0 0 14px; }
+  h1 b { color:var(--fg); font-weight:400; }
+  h2 { font-size:13px; font-weight:400; color:var(--accent); margin:22px 0 8px; }
+  .note { color:var(--dim); font-size:12px; }
+  .warn { color:var(--warn); }
+  .box { border:1px solid var(--line); background:var(--panel); padding:12px 14px; }
+  .row { display:grid; grid-template-columns:190px 1fr; gap:10px; align-items:center; min-height:28px; }
+  .row > :first-child { color:var(--dim); }
+  .choices { display:flex; flex-wrap:wrap; gap:4px 14px; }
+  .choice, .check { all:unset; cursor:pointer; color:var(--dim); }
+  .choice::before { content:"( ) "; } .choice[aria-pressed="true"] { color:var(--fg); } .choice[aria-pressed="true"]::before { content:"(•) "; }
+  .check::before { content:"[ ] "; } .check[aria-pressed="true"] { color:var(--fg); } .check[aria-pressed="true"]::before { content:"[x] "; }
+  .btn { all:unset; cursor:pointer; color:var(--fg); }
+  .btn::before { content:"[ "; color:var(--dim); } .btn::after { content:" ]"; color:var(--dim); }
+  input[type=range] { width:200px; accent-color:var(--fg); }
+  [hidden] { display:none !important; }
+
+  /* the hub's pages, side by side, in the order tilting steps through them */
+  .strip { display:flex; gap:14px; overflow-x:auto; padding-bottom:8px; }
+  .shot { flex:none; }
+  .shot canvas { display:block; width:320px; height:170px; border:1px solid var(--line); background:#000; image-rendering:pixelated; }
+  .shot .cap { display:flex; justify-content:space-between; color:var(--dim); font-size:11px; margin-top:4px; }
+  .shot .cap b { color:var(--fg); font-weight:400; }
+  .shot.off canvas { opacity:.25; }
+  .tag { font-size:10px; padding:0 4px; border:1px solid var(--line); color:var(--dim); }
+  .tag.ours { color:var(--fg); border-color:var(--fg); }
+
+  .tiles { display:grid; grid-template-columns:repeat(5, 1fr); gap:8px; }
+  .tile { all:unset; cursor:pointer; border:1px solid var(--line); padding:6px; color:var(--dim); font-size:11px; text-align:center; }
+  .tile canvas { display:block; width:100%; aspect-ratio:320/170; background:#000; margin-bottom:4px; }
+  .tile[aria-pressed="true"] { border-color:var(--fg); color:var(--fg); box-shadow:0 0 8px rgba(var(--glow),.25); }
+  .big { display:inline-block; padding:10px; border:1px solid var(--line); background:#0a0d0b; }
+  .big canvas { display:block; width:640px; height:340px; background:#000; image-rendering:pixelated; }
+  .mocknote { position:fixed; right:12px; bottom:10px; color:var(--dim); font-size:11px; border:1px dashed var(--line); padding:4px 8px; background:#000; }
+</style>
+</head>
+<body>
+<nav>
+  <div class="logo">&gt; hubtty_</div>
+  <button data-go="look" class="new" aria-current="page">hub look</button>
+  <button data-go="faces" class="new">faces</button>
+  <button disabled>screen</button>
+  <button disabled>gif</button>
+  <button disabled>settings</button>
+</nav>
+<main>
+
+<!-- HUB LOOK: level 1, the hub's own options -->
+<section data-page="look">
+  <h1>hubtty <b>hub look</b> · how the hub's own pages look</h1>
+  <p class="note">Every page in the order tilting steps through them. <span class="tag">stock</span> pages are drawn by the hub (their text and layout here are a guess until checked on the hub); <span class="tag ours">ours</span> is the face hubtty builds. Click a page to switch it on or off.</p>
+  <div class="strip" id="strip"></div>
+
+  <h2>behind the stock pages</h2>
+  <div class="box">
+    <div class="row"><span>background</span><span class="choices" id="bg">
+      <button class="choice" data-v="stock">the hub's own</button>
+      <button class="choice" data-v="gif" aria-pressed="true">your gif</button>
+      <button class="choice" data-v="dim">your gif, dimmed</button></span></div>
+    <div class="row"><span>on</span><span class="choices" id="bgon">
+      <button class="check" data-p="power" aria-pressed="true">power</button>
+      <button class="check" data-p="player" aria-pressed="true">player</button>
+      <button class="check" data-p="spectrum" aria-pressed="true">spectrum</button></span></div>
+    <p class="note">"Dimmed" sends a darker copy of your gif so the hub's text stays readable. The gif page itself always shows it at full strength.</p>
+  </div>
+
+  <h2>spectrum</h2>
+  <div class="tiles" id="spec"></div>
+
+  <h2>power page</h2>
+  <div class="tiles" id="pow"></div>
+  <p class="note">The hub has a few power styles; their pictures here are placeholders until each is seen on the hub.</p>
+
+  <h2>effects and screen</h2>
+  <div class="box">
+    <div class="row"><span>effects</span><span class="choices" id="fx">
+      <button class="check" data-x="glitch">glitch (the hub's "cyberpunk")</button>
+      <button class="check" data-x="parallax" aria-pressed="true">parallax on tilt</button>
+      <button class="check" data-x="ice">keyboard ice</button></span></div>
+    <div class="row"><span>brightness</span><span><input type="range" min="0" max="100" value="60" id="bright"> <span id="bright-v">60%</span></span></div>
+    <div class="row"><span>direction</span><span class="choices" id="dir"><button class="choice" data-v="0" aria-pressed="true">normal</button><button class="choice" data-v="1">upside down</button></span></div>
+    <div class="row"><span>screen sleeps</span><span><button class="check" aria-pressed="true">when the computer sleeps</button></span></div>
+  </div>
+  <p><button class="btn">apply to hub</button> <span class="note">one settings message; nothing is uploaded</span></p>
+</section>
+
+<!-- FACES: level 2, our own pages -->
+<section data-page="faces" hidden>
+  <h1>hubtty <b>faces</b> · our own pages, built from the hub's watch face</h1>
+  <p class="note">A face can show the clock, date, weekday, CPU, memory, USB voltage, temperature and pictures. The hub holds one face at a time, so pick the one you want on it.</p>
+  <h2>pick a face</h2>
+  <div class="tiles" id="faces"></div>
+  <h2>preview</h2>
+  <div class="big"><canvas id="facebig" width="320" height="170"></canvas></div>
+  <p class="note" id="face-note"></p>
+  <h2>then</h2>
+  <div class="box">
+    <div class="row"><span>stock pages it replaces</span><span class="note" id="replaces"></span></div>
+    <div class="row"><span>colour</span><span class="choices" id="fcol">
+      <button class="choice" data-c="#33ff99" aria-pressed="true">green</button>
+      <button class="choice" data-c="#ffb347">amber</button>
+      <button class="choice" data-c="#9fd8ff">ice</button>
+      <button class="choice" data-c="#ff78cd">pink</button></span></div>
+    <div class="row"><span>behind it</span><span class="choices" id="fbg"><button class="choice" data-v="black">black</button><button class="choice" data-v="gif" aria-pressed="true">your gif, dimmed</button></span></div>
+  </div>
+  <p><button class="btn">send to hub</button> <span class="note">and switch off the stock page it replaces</span></p>
+</section>
+</main>
+<div class="mocknote">mock · nothing talks to the hub</div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+$$("nav [data-go]").forEach((b) => b.addEventListener("click", () => {
+  $$("nav [data-go]").forEach((o) => o === b ? o.setAttribute("aria-current", "page") : o.removeAttribute("aria-current"));
+  $$("section[data-page]").forEach((s) => (s.hidden = s.dataset.page !== b.dataset.go));
+}));
+function group(el, fn) {
+  $$(".choice", el).forEach((c) => c.addEventListener("click", () => { $$(".choice", el).forEach((o) => o.setAttribute("aria-pressed", o === c)); fn && fn(c); }));
+}
+$$(".check").forEach((c) => c.addEventListener("click", () => c.setAttribute("aria-pressed", c.getAttribute("aria-pressed") !== "true")));
+const on = (sel) => $(sel)?.getAttribute("aria-pressed") === "true";
+
+// ---------- drawing helpers ----------
+const FONT = (px, w = 700) => `${w} ${px}px "JetBrains Mono", Consolas, monospace`;
+function text(g, s, x, y, px, col, { a = 1, w = 700, glow = true, align = "left" } = {}) {
+  g.save(); g.globalAlpha = a; g.font = FONT(px, w); g.fillStyle = col; g.textBaseline = "top"; g.textAlign = align;
+  if (glow) { g.shadowColor = col; g.shadowBlur = 4; } g.fillText(s, x, y); g.restore();
+}
+const JCOL = ["#ff78cd", "#aa82ff", "#5ae1ff", "#ffaa78", "#ffd764"];
+function jellies(g, t, dim) {
+  g.fillStyle = "#000"; g.fillRect(0, 0, 320, 170);
+  g.font = FONT(6); g.textBaseline = "top";
+  for (let i = 0; i < 90; i++) { g.globalAlpha = .25 * dim; g.fillStyle = "#96b4d2"; g.fillText(".", (i * 97) % 320, 170 - ((i * 53 + t * 8) % 170)); }
+  for (let k = 0; k < 5; k++) {
+    const cx = 40 + k * 62 + Math.sin(t * .3 + k) * 6, cy = 180 - ((t * 9 + k * 47) % 230), p = .8 + .2 * Math.sin(t * 2 + k);
+    g.fillStyle = JCOL[k];
+    for (let a = 0; a < 9; a++) { g.globalAlpha = .9 * dim; g.fillText("@%#*=+-:"[a % 8], cx - 18 * p + a * 4.2 * p, cy + Math.abs(a - 4) * 1.6); }
+    for (let n = 0; n < 5; n++) for (let s = 0; s < 6; s++) { g.globalAlpha = (.55 - s * .08) * dim; g.fillText(":", cx - 10 + n * 5 + Math.sin(t * 1.5 + s + n) * 2, cy + 10 + s * 7); }
+  }
+  g.globalAlpha = 1;
+}
+function stockBg(g) { // a stand-in for the hub's own background
+  const gr = g.createLinearGradient(0, 0, 0, 170); gr.addColorStop(0, "#0b1a2a"); gr.addColorStop(1, "#02060c");
+  g.fillStyle = gr; g.fillRect(0, 0, 320, 170);
+}
+function background(g, t, page) {
+  const mode = $$("#bg .choice").find((c) => c.getAttribute("aria-pressed") === "true").dataset.v;
+  const applies = !["power", "player", "spectrum"].includes(page) || on(`#bgon [data-p="${page}"]`);
+  if (mode === "stock" || !applies) return stockBg(g);
+  jellies(g, t, mode === "dim" ? .4 : 1);
+}
+
+// ---------- stock pages (guesses) ----------
+let specStyle = 0, powStyle = 0;
+const SPEC = ["continuous", "vu meter", "bars", "characters", "symmetric"];
+function spectrum(g, t, style, col = "#33ff99") {
+  const n = 32, w = 300 / n, base = 150;
+  const lvl = (i) => Math.max(.05, Math.abs(Math.sin(t * 2.3 + i * .55) * Math.cos(t * 1.1 + i * .21)) * (1 - i / n * .5));
+  g.save(); g.shadowColor = col; g.shadowBlur = 5;
+  if (style === 0) { g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); for (let i = 0; i <= n; i++) g.lineTo(10 + i * w, base - lvl(i) * 110); g.stroke(); }
+  if (style === 1) { for (const [k, x] of [[0, 90], [1, 230]]) { g.strokeStyle = col; g.lineWidth = 1; g.beginPath(); g.arc(x, 130, 60, Math.PI * 1.15, Math.PI * 1.85); g.stroke(); const a = Math.PI * (1.15 + .7 * lvl(k * 9)); g.lineWidth = 2; g.beginPath(); g.moveTo(x, 130); g.lineTo(x + Math.cos(a) * 55, 130 + Math.sin(a) * 55); g.stroke(); } }
+  if (style === 2) { g.fillStyle = col; for (let i = 0; i < n; i++) { const h = lvl(i) * 110; for (let y = 0; y < h; y += 5) g.fillRect(10 + i * w, base - y - 4, w - 2, 3); } }
+  if (style === 3) { for (let i = 0; i < n; i++) { const h = Math.round(lvl(i) * 13); for (let y = 0; y < h; y++) text(g, "#=+:."[Math.min(4, Math.floor(y / 3))], 10 + i * w, base - 8 - y * 8, 8, col, { glow: false }); } }
+  if (style === 4) { g.fillStyle = col; for (let i = 0; i < n; i++) { const h = lvl(i) * 60; g.fillRect(10 + i * w, 85 - h, w - 2, h * 2); } }
+  g.restore();
+}
+function powerPage(g, style) {
+  const c = "#e8f6ff";
+  if (style === 0) {
+    text(g, "5.08 V", 20, 30, 30, c); text(g, "1.92 A", 20, 72, 30, c); text(g, "9.75 W", 20, 114, 30, "#7dffc0");
+    for (let i = 0; i < 4; i++) { g.strokeStyle = "#7dffc0"; g.strokeRect(220, 26 + i * 32, 80, 24); text(g, ["C1", "C2", "A1", "A2"][i] + (i < 2 ? "  ●" : "  ○"), 228, 31 + i * 32, 11, c, { w: 500 }); }
+  } else if (style === 1) {
+    g.strokeStyle = "#7dffc0"; g.lineWidth = 6; g.beginPath(); g.arc(160, 100, 62, Math.PI * .8, Math.PI * 2.2); g.globalAlpha = .25; g.stroke(); g.globalAlpha = 1; g.beginPath(); g.arc(160, 100, 62, Math.PI * .8, Math.PI * 1.7); g.stroke();
+    text(g, "9.75 W", 160, 88, 22, c, { align: "center" }); text(g, "5.08 V · 1.92 A", 160, 116, 11, "#9fd8ff", { align: "center", w: 500 });
+  } else {
+    text(g, "VBUS", 20, 24, 11, "#9fd8ff", { w: 500 }); text(g, "5.08 V", 20, 38, 22, c);
+    for (let i = 0; i < 40; i++) { const v = .5 + .4 * Math.sin(i * .5); g.fillStyle = "#7dffc0"; g.fillRect(20 + i * 7, 150 - v * 60, 5, v * 60); }
+  }
+  text(g, "stock · guessed", 312, 6, 8, "#ffb347", { align: "right", w: 500, glow: false });
+}
+function playerPage(g) {
+  g.fillStyle = "#1c2a36"; g.fillRect(16, 22, 100, 100); text(g, "♪", 66, 56, 30, "#7dffc0", { align: "center" });
+  text(g, "Song title", 130, 34, 16, "#fff"); text(g, "Artist", 130, 58, 12, "#9fd8ff", { w: 500 });
+  g.fillStyle = "#33ff99"; g.fillRect(130, 100, 110, 3); g.globalAlpha = .3; g.fillRect(130, 100, 170, 3); g.globalAlpha = 1;
+  text(g, "1:42", 130, 108, 10, "#9fd8ff", { w: 500 }); text(g, "3:57", 300, 108, 10, "#9fd8ff", { w: 500, align: "right" });
+  text(g, "stock · needs now-playing (not decoded yet)", 312, 6, 8, "#ffb347", { align: "right", w: 500, glow: false });
+}
+
+// ---------- our faces ----------
+const PIX = { 0:["01110","10001","10001","10001","10001","10001","01110"],1:["00100","01100","00100","00100","00100","00100","01110"],2:["01110","10001","00001","00010","00100","01000","11111"],3:["11111","00010","00100","00010","00001","10001","01110"],4:["00010","00110","01010","10010","11111","00010","00010"],5:["11111","10000","11110","00001","00001","10001","01110"],6:["00110","01000","10000","11110","10001","10001","01110"],7:["11111","00001","00010","00100","01000","01000","01000"],8:["01110","10001","10001","01110","10001","10001","01110"],9:["01110","10001","10001","01111","00001","00010","01100"],":":["0","0","1","0","1","0","0"] };
+function extruded(g, s, x, y, px, col) {
+  const cw = px * .6; let cx = x;
+  for (const ch of s) { const p = PIX[ch];
+    for (let d = 2; d > 0; d--) p.forEach((r, j) => [...r].forEach((b, i) => b === "1" && text(g, "\\\\", cx + (i * 2 + d) * cw, y + (j + d) * px, px, col, { a: .3, glow: false })));
+    p.forEach((r, j) => [...r].forEach((b, i) => b === "1" && text(g, "##", cx + i * 2 * cw, y + j * px, px, col)));
+    cx += (p[0].length * 2 + 3) * cw; }
+  return cx - x;
+}
+function bar(g, x, y, w, share, col, label) {
+  const n = 16, k = Math.round(share * n);
+  text(g, label, x, y, 10, col, { a: .7, w: 500, glow: false });
+  text(g, "[" + "#".repeat(k) + ".".repeat(n - k) + "]", x + 34, y, 10, col, { w: 500 });
+  text(g, String(Math.round(share * 100)).padStart(3) + "%", x + w, y, 10, col, { w: 500, align: "right" });
+}
+function ring(g, x, y, r, share, col, label) {
+  g.save(); g.lineWidth = 5; g.strokeStyle = col; g.globalAlpha = .2; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.stroke();
+  g.globalAlpha = 1; g.shadowColor = col; g.shadowBlur = 5; g.beginPath(); g.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + share * Math.PI * 2); g.stroke(); g.restore();
+  text(g, Math.round(share * 100) + "%", x, y - 7, 13, col, { align: "center" }); text(g, label, x, y + r + 6, 9, col, { a: .7, w: 500, align: "center", glow: false });
+}
+let faceCol = "#33ff99", faceBg = "gif";
+const now = () => { const d = new Date(); const p = (n) => String(n).padStart(2, "0"); return { hm: `${p(d.getHours())}:${p(d.getMinutes())}`, date: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`, wd: d.toLocaleDateString("en", { weekday: "short" }).toLowerCase() }; };
+const FACES = [
+  { id: "clock", name: "clock", replaces: "nothing (it's the watch face)", note: "The extruded time, the date and weekday under it.",
+    draw(g, t, c) { const w = extruded(g, now().hm, 0, -999, 6, c); extruded(g, now().hm, (320 - w) / 2, 26, 6, c); const n = now(); text(g, `${n.date}  ${n.wd}`, 160, 112, 12, c, { a: .6, w: 500, align: "center", glow: false }); } },
+  { id: "stats", name: "stats", replaces: "nothing", note: "Terminal-style system lines: the hub fills in CPU and memory each second; labels and brackets are pictures on the face.",
+    draw(g, t, c) { const n = now(); text(g, `> ${n.hm}`, 16, 14, 22, c); text(g, n.date, 304, 22, 11, c, { a: .6, w: 500, align: "right", glow: false });
+      bar(g, 16, 64, 288, .3 + .2 * Math.sin(t * .7), c, "cpu"); bar(g, 16, 88, 288, .52, c, "mem"); text(g, "usb", 16, 112, 10, c, { a: .7, w: 500, glow: false }); text(g, "5.08 V", 50, 112, 10, c, { w: 500 });
+      text(g, "_", 16 + (Math.floor(t * 2) % 2) * 0, 140, 12, c, { a: Math.floor(t * 2) % 2 }); } },
+  { id: "rings", name: "rings", replaces: "nothing", note: "The hub's own ring gauges for CPU and memory (a face option), with the time between them.",
+    draw(g, t, c) { ring(g, 60, 78, 38, .3 + .2 * Math.sin(t * .7), c, "cpu"); ring(g, 260, 78, 38, .52, c, "mem"); text(g, now().hm, 160, 62, 24, c, { align: "center" }); text(g, now().date, 160, 94, 10, c, { a: .6, w: 500, align: "center", glow: false }); } },
+  { id: "power", name: "power", replaces: "the stock power page", note: "Our version of the power page: USB voltage big, in the AfterGlow look. The hub reports voltage to faces; current and watts aren't face options, so this shows voltage only.",
+    draw(g, t, c) { text(g, "usb", 20, 22, 11, c, { a: .7, w: 500, glow: false }); text(g, "5.08", 20, 40, 56, c); text(g, "V", 190, 76, 22, c, { a: .7 }); text(g, now().hm, 300, 22, 11, c, { a: .6, w: 500, align: "right", glow: false }); text(g, "[####################.....]", 20, 128, 11, c, { a: .8, w: 500 }); } },
+  { id: "clock-stats", name: "clock + stats", replaces: "nothing", note: "The time big, CPU and memory as small lines underneath.",
+    draw(g, t, c) { const w = extruded(g, now().hm, 0, -999, 5, c); extruded(g, now().hm, (320 - w) / 2, 14, 5, c); bar(g, 30, 116, 260, .3 + .2 * Math.sin(t * .7), c, "cpu"); bar(g, 30, 136, 260, .52, c, "mem"); } },
+];
+let face = FACES[0];
+function drawFace(g, t, f = face, c = faceCol) {
+  if (faceBg === "gif") jellies(g, t, .4); else { g.fillStyle = "#000"; g.fillRect(0, 0, 320, 170); }
+  f.draw(g, t, c);
+}
+
+// ---------- the strip of pages ----------
+const PAGES = [
+  { id: "face", name: "watch face", ours: true, enabled: true },
+  { id: "gif", name: "gif", enabled: true },
+  { id: "power", name: "power", enabled: true },
+  { id: "player", name: "player", enabled: true },
+  { id: "spectrum", name: "spectrum", enabled: true },
+  { id: "answers", name: "answers", enabled: false },
+];
+for (const p of PAGES) {
+  const d = document.createElement("div"); d.className = "shot"; d.classList.toggle("off", !p.enabled);
+  d.innerHTML = `<canvas width="320" height="170"></canvas><div class="cap"><b>${p.name}</b><span><span class="tag ${p.ours ? "ours" : ""}">${p.ours ? "ours" : "stock"}</span> <span class="state">${p.enabled ? "on" : "off"}</span></span></div>`;
+  d.addEventListener("click", () => { p.enabled = !p.enabled; d.classList.toggle("off", !p.enabled); d.querySelector(".state").textContent = p.enabled ? "on" : "off"; });
+  p.canvas = d.querySelector("canvas"); $("#strip").append(d);
+}
+function drawPage(p, t) {
+  const g = p.canvas.getContext("2d");
+  if (p.id === "face") return drawFace(g, t);
+  if (p.id === "gif") return jellies(g, t, 1);
+  if (p.id === "answers") { stockBg(g); text(g, "ask a question", 160, 78, 14, "#9fd8ff", { align: "center", w: 500 }); return; }
+  background(g, t, p.id);
+  if (p.id === "power") powerPage(g, powStyle);
+  if (p.id === "player") playerPage(g);
+  if (p.id === "spectrum") { spectrum(g, t, specStyle); text(g, "stock", 312, 6, 8, "#ffb347", { align: "right", w: 500, glow: false }); }
+}
+
+// ---------- tiles ----------
+function tiles(el, items, draw, pick) {
+  items.forEach((it, i) => { const b = document.createElement("button"); b.className = "tile"; b.setAttribute("aria-pressed", i === 0);
+    b.innerHTML = `<canvas width="320" height="170"></canvas>${it}`; b.addEventListener("click", () => { $$(".tile", el).forEach((o) => o.setAttribute("aria-pressed", o === b)); pick(i); }); el.append(b); });
+  return () => $$(".tile canvas", el).forEach((c, i) => draw(c.getContext("2d"), i));
+}
+const drawSpecTiles = tiles($("#spec"), SPEC, (g, i) => { background(g, performance.now() / 1000, "spectrum"); spectrum(g, performance.now() / 1000, i); }, (i) => (specStyle = i));
+const drawPowTiles = tiles($("#pow"), ["style 1", "style 2", "style 3"], (g, i) => { background(g, performance.now() / 1000, "power"); powerPage(g, i); }, (i) => (powStyle = i));
+const drawFaceTiles = tiles($("#faces"), FACES.map((f) => f.name), (g, i) => drawFace(g, performance.now() / 1000, FACES[i]), (i) => { face = FACES[i]; showFace(); });
+function showFace() { $("#face-note").textContent = face.note; $("#replaces").textContent = face.replaces; }
+showFace();
+group($("#bg")); group($("#dir"));
+group($("#fcol"), (c) => (faceCol = c.dataset.c));
+group($("#fbg"), (c) => (faceBg = c.dataset.v));
+$("#bright").addEventListener("input", (e) => ($("#bright-v").textContent = e.target.value + "%"));
+
+function frame(ms) {
+  const t = ms / 1000;
+  if (!$("section[data-page=look]").hidden) { PAGES.forEach((p) => drawPage(p, t)); drawSpecTiles(); drawPowTiles(); }
+  else { drawFace($("#facebig").getContext("2d"), t); drawFaceTiles(); }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
