@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>hubtty: simpler (mock)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  /* Mock only: nothing talks to the hub. One screen: the hub's pages on the
+     left, the chosen page big in the middle, its few options under it. */
+  :root { --bg:#000; --panel:#050806; --line:#1d3328; --fg:#33ff99; --dim:#4d8f6e; --accent:#7dffc0; --bright:#fff; --warn:#ffb347; --glow:51,255,153; }
+  * { box-sizing:border-box; }
+  /* sized to read comfortably at arm's length: 16 px text, big targets */
+  html, body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.55 "JetBrains Mono","Cascadia Mono",Consolas,monospace; font-variant-ligatures:none; }
+  header { display:flex; align-items:baseline; gap:22px; padding:16px 26px; border-bottom:1px solid var(--line); }
+  .logo { font-size:24px; font-weight:700; text-shadow:0 0 8px rgba(var(--glow),.5); }
+  .status { color:var(--dim); font-size:15px; }
+  .status b { color:var(--fg); font-weight:400; }
+  .status b::before { content:"● "; }
+  header .gear { margin-left:auto; }
+  .layout { display:grid; grid-template-columns:320px 1fr; min-height:calc(100vh - 64px); }
+
+  /* the hub's pages, in the order tilting goes through them */
+  aside { border-right:1px solid var(--line); padding:18px 16px; }
+  aside h2 { margin:0 0 4px; }
+  aside .hint { color:var(--dim); font-size:14px; margin:0 0 14px; }
+  .pg { all:unset; cursor:pointer; display:grid; grid-template-columns:136px 1fr; gap:14px; align-items:center; width:100%; padding:8px; border:1px solid transparent; margin-bottom:6px; }
+  .pg canvas { width:136px; height:72px; border:1px solid var(--line); background:#000; display:block; }
+  .pg b { display:block; font-weight:700; color:var(--fg); font-size:17px; }
+  .pg small { color:var(--dim); font-size:14px; }
+  .pg[aria-current] { border-color:var(--fg); box-shadow:0 0 10px rgba(var(--glow),.25); }
+  .pg.off canvas { opacity:.25; } .pg.off b { color:var(--dim); }
+
+  main { padding:22px 34px 80px; max-width:1100px; }
+  h1 { font-size:26px; font-weight:700; margin:0 0 4px; color:var(--bright); }
+  h1 + p { margin:0 0 16px; color:var(--dim); font-size:16px; }
+  h2 { font-size:18px; font-weight:700; color:var(--accent); margin:24px 0 10px; }
+  .note { color:var(--dim); font-size:15px; }
+  .big { display:inline-block; padding:12px; border:1px solid var(--line); background:#0a0d0b; }
+  .big canvas { display:block; width:720px; height:383px; background:#000; }
+  .big .cap { color:var(--dim); font-size:14px; margin-top:6px; }
+
+  .cards { display:grid; grid-template-columns:repeat(5,1fr); gap:12px; max-width:760px; }
+  .card { all:unset; cursor:pointer; border:2px solid var(--line); padding:6px; color:var(--dim); font-size:15px; text-align:center; }
+  .card canvas { display:block; width:100%; aspect-ratio:320/170; background:#000; margin-bottom:5px; }
+  .card[aria-pressed="true"] { border-color:var(--fg); color:var(--fg); box-shadow:0 0 10px rgba(var(--glow),.3); }
+  .row { display:grid; grid-template-columns:190px 1fr; gap:14px; align-items:center; min-height:42px; max-width:760px; }
+  .row > :first-child { color:var(--dim); }
+  .choices { display:flex; flex-wrap:wrap; gap:8px 22px; }
+  .choice, .check { all:unset; cursor:pointer; color:var(--dim); padding:4px 0; }
+  .choice::before { content:"( ) "; } .choice[aria-pressed="true"] { color:var(--fg); } .choice[aria-pressed="true"]::before { content:"(•) "; }
+  .check::before { content:"[ ] "; } .check[aria-pressed="true"] { color:var(--fg); } .check[aria-pressed="true"]::before { content:"[x] "; }
+  .sw { all:unset; cursor:pointer; width:34px; height:34px; border:1px solid var(--line); display:inline-block; vertical-align:middle; margin-right:6px; }
+  .sw[aria-pressed="true"] { outline:2px solid var(--bright); outline-offset:3px; }
+  .btn { all:unset; cursor:pointer; color:var(--fg); padding:4px 0; }
+  .btn::before { content:"[ "; color:var(--dim); } .btn::after { content:" ]"; color:var(--dim); }
+  .btn.go { color:var(--bright); font-size:20px; font-weight:700; text-shadow:0 0 8px rgba(var(--glow),.5); }
+  .actions { margin-top:22px; display:flex; gap:20px; align-items:baseline; flex-wrap:wrap; }
+  details { margin-top:18px; max-width:760px; }
+  summary { cursor:pointer; color:var(--dim); padding:6px 0; }
+  summary:hover { color:var(--fg); }
+  .drop { border:2px dashed var(--line); padding:22px; color:var(--dim); max-width:760px; }
+  input[type=range] { width:220px !important; height:24px; }
+  [hidden] { display:none !important; }
+
+  /* the hub settings drawer */
+  .drawer { position:fixed; top:0; right:0; bottom:0; width:520px; background:#030504; border-left:1px solid var(--fg); padding:22px 26px; box-shadow:-10px 0 30px #000; overflow:auto; }
+  .drawer .row { grid-template-columns:150px 1fr; }
+  .mocknote { position:fixed; left:12px; bottom:10px; color:var(--dim); font-size:11px; border:1px dashed var(--line); padding:4px 8px; background:#000; }
+</style>
+</head>
+<body>
+<header>
+  <span class="logo">&gt; hubtty_</span>
+  <span class="status"><b>HubX connected</b> · sending the time · showing: <span id="now-showing">clock</span></span>
+  <button class="btn gear" id="open-settings">settings</button>
+</header>
+<div class="layout">
+  <aside>
+    <h2>your hub</h2>
+    <p class="hint">The pages, in the order tilting goes through them. Pick one to change it.</p>
+    <div id="pagelist"></div>
+  </aside>
+  <main id="main"></main>
+</div>
+
+<div class="drawer" id="drawer" hidden>
+  <p style="display:flex;justify-content:space-between"><b style="color:var(--bright);font-weight:400">settings</b><button class="btn" id="close-settings">close</button></p>
+  <h2>the hub's screen</h2>
+  <div class="row"><span>brightness</span><span><input type="range" value="78" style="width:160px;accent-color:var(--fg)"> 78%</span></div>
+  <div class="row"><span>upside down</span><span><button class="check">flip the screen</button></span></div>
+  <div class="row"><span>tilt</span><span><button class="check">tilting changes page</button></span></div>
+  <div class="row"><span>sleep</span><span><button class="check" aria-pressed="true">with the computer</button></span></div>
+  <div class="row"><span>effects</span><span class="choices"><button class="check">glitch</button><button class="check" aria-pressed="true">parallax</button><button class="check">keyboard ice</button></span></div>
+  <h2>hubtty</h2>
+  <div class="row"><span>start at login</span><span><button class="check">yes</button></span></div>
+  <div class="row"><span>sends the hub</span><span class="choices"><button class="check" aria-pressed="true">time</button><button class="check" aria-pressed="true">cpu</button><button class="check" aria-pressed="true">memory</button></span></div>
+  <p class="note">Everything stays on this computer: hubtty only talks to the hub over USB.</p>
+  <details><summary>log</summary><pre class="note">20:40:27 connected on COM3
+20:40:27 read the hub's settings</pre></details>
+</div>
+<div class="mocknote">mock · nothing talks to the hub</div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const FONT = (px, w = 700) => `${w} ${px}px "JetBrains Mono", Consolas, monospace`;
+function text(g, s, x, y, px, col, { a = 1, w = 700, glow = true, align = "left" } = {}) { g.save(); g.globalAlpha = a; g.font = FONT(px, w); g.fillStyle = col; g.textBaseline = "top"; g.textAlign = align; if (glow) { g.shadowColor = col; g.shadowBlur = 4; } g.fillText(s, x, y); g.restore(); }
+const JCOL = ["#ff78cd", "#aa82ff", "#5ae1ff", "#ffaa78", "#ffd764"];
+function jellies(g, t, dim = 1) {
+  g.fillStyle = "#000"; g.fillRect(0, 0, 320, 170); g.font = FONT(6); g.textBaseline = "top";
+  for (let i = 0; i < 90; i++) { g.globalAlpha = .25 * dim; g.fillStyle = "#96b4d2"; g.fillText(".", (i * 97) % 320, 170 - ((i * 53 + t * 8) % 170)); }
+  for (let k = 0; k < 5; k++) { const cx = 40 + k * 62 + Math.sin(t * .3 + k) * 6, cy = 180 - ((t * 9 + k * 47) % 230), p = .8 + .2 * Math.sin(t * 2 + k); g.fillStyle = JCOL[k];
+    for (let a = 0; a < 9; a++) { g.globalAlpha = .9 * dim; g.fillText("@%#*=+-:"[a % 8], cx - 18 * p + a * 4.2 * p, cy + Math.abs(a - 4) * 1.6); }
+    for (let n = 0; n < 5; n++) for (let s = 0; s < 6; s++) { g.globalAlpha = (.55 - s * .08) * dim; g.fillText(":", cx - 10 + n * 5 + Math.sin(t * 1.5 + s + n) * 2, cy + 10 + s * 7); } }
+  g.globalAlpha = 1;
+}
+const PIX = { 0:["01110","10001","10001","10001","10001","10001","01110"],1:["00100","01100","00100","00100","00100","00100","01110"],2:["01110","10001","00001","00010","00100","01000","11111"],3:["11111","00010","00100","00010","00001","10001","01110"],4:["00010","00110","01010","10010","11111","00010","00010"],5:["11111","10000","11110","00001","00001","10001","01110"],6:["00110","01000","10000","11110","10001","10001","01110"],7:["11111","00001","00010","00100","01000","01000","01000"],8:["01110","10001","10001","01110","10001","10001","01110"],9:["01110","10001","10001","01111","00001","00010","01100"],":":["0","0","1","0","1","0","0"] };
+function extruded(g, s, x, y, px, col) { const cw = px * .6; let cx = x; for (const ch of s) { const p = PIX[ch];
+  for (let d = 2; d > 0; d--) p.forEach((r, j) => [...r].forEach((b, i) => b === "1" && text(g, "\\\\", cx + (i * 2 + d) * cw, y + (j + d) * px, px, col, { a: .3, glow: false })));
+  p.forEach((r, j) => [...r].forEach((b, i) => b === "1" && text(g, "##", cx + i * 2 * cw, y + j * px, px, col))); cx += (p[0].length * 2 + 3) * cw; } return cx - x; }
+const hm = () => { const d = new Date(), p = (n) => String(n).padStart(2, "0"); return `${p(d.getHours())}:${p(d.getMinutes())}`; };
+const day = () => new Date().toISOString().slice(0, 10);
+function ring(g, x, y, r, share, col) { g.save(); g.lineWidth = 8; g.strokeStyle = col; g.globalAlpha = .25; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.stroke(); g.globalAlpha = 1; g.beginPath(); g.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + share * Math.PI * 2); g.stroke(); g.restore(); text(g, Math.round(share * 100) + "%", x, y - 8, 15, col, { align: "center" }); }
+
+// ---------- the clock designs ----------
+const S = { design: "clock", colour: "#33ff99", behind: "dim", date: true, anim: "jellies", dim: "none", power: 0, spectrum: 0, bg: { power: false, player: false, spectrum: false } };
+const DESIGNS = {
+  clock: { name: "big time", draw(g, c) { const w = extruded(g, hm(), 0, -999, 6, c); extruded(g, hm(), (320 - w) / 2, 26, 6, c); if (S.date) text(g, day(), 160, 118, 12, c, { a: .6, w: 500, align: "center", glow: false }); } },
+  stats: { name: "stats", draw(g, c, t) { text(g, "> " + hm(), 14, 10, 22, c); text(g, day(), 306, 18, 11, c, { a: .6, w: 500, align: "right", glow: false }); [["cpu", "23%"], ["mem", "41%"], ["usb", "5.08 V"]].forEach(([k, v], i) => { const y = 64 + i * 30; text(g, k, 16, y, 13, c, { a: .6, w: 500, glow: false }); text(g, ".".repeat(22), 60, y, 13, c, { a: .4, w: 500, glow: false }); text(g, v, 306, y, 13, c, { w: 500, align: "right" }); }); } },
+  rings: { name: "rings", draw(g, c) { ring(g, 64, 76, 40, .23, c); ring(g, 256, 76, 40, .41, c); text(g, "cpu", 64, 126, 11, c, { a: .6, w: 500, align: "center", glow: false }); text(g, "mem", 256, 126, 11, c, { a: .6, w: 500, align: "center", glow: false }); text(g, hm(), 160, 58, 24, c, { align: "center" }); text(g, day(), 160, 90, 10, c, { a: .6, w: 500, align: "center", glow: false }); } },
+  power: { name: "power", draw(g, c) { text(g, "usb", 20, 22, 12, c, { a: .6, w: 500, glow: false }); text(g, "5.08 V", 20, 44, 50, c); text(g, hm(), 306, 22, 12, c, { a: .6, w: 500, align: "right", glow: false }); } },
+  clockstats: { name: "time + stats", draw(g, c) { const w = extruded(g, hm(), 0, -999, 5, c); extruded(g, hm(), (320 - w) / 2, 14, 5, c); [["cpu", "23%"], ["mem", "41%"], ["usb", "5.08 V"]].forEach(([k, v], i) => { text(g, k, 18 + i * 100, 124, 12, c, { a: .6, w: 500, glow: false }); text(g, v, 50 + i * 100, 124, 12, c, { w: 500 }); }); } },
+};
+function clockFace(g, t, design = S.design) { if (S.behind === "black") { g.fillStyle = "#000"; g.fillRect(0, 0, 320, 170); } else jellies(g, t, .4); DESIGNS[design].draw(g, S.colour, t); }
+function stock(g, t, name, key) {
+  if (S.bg[key]) jellies(g, t, .45); else { g.fillStyle = "#03080d"; g.fillRect(0, 0, 320, 170); }
+  text(g, name, 160, 74, 16, "#e8f6ff", { align: "center", w: 500, glow: false });
+  text(g, "drawn by the hub", 160, 96, 11, "#9fb8c8", { align: "center", w: 500, glow: false });
+}
+
+// ---------- the hub's pages ----------
+const PAGES = [
+  { id: "power", name: "Power", sub: "the hub's ports", on: true, always: true, draw: (g, t) => stock(g, t, "power · style " + (S.power + 1), "power") },
+  { id: "anim", name: "Animation", sub: "your moving picture", on: true, draw: (g, t) => jellies(g, t, S.dim === "none" ? 1 : S.dim === "little" ? .6 : .4) },
+  { id: "player", name: "Player", sub: "what's playing (later)", on: true, draw: (g, t) => stock(g, t, "player", "player") },
+  { id: "spectrum", name: "Spectrum", sub: "music bars", on: true, draw: (g, t) => stock(g, t, "spectrum · " + SPECTRA[S.spectrum], "spectrum") },
+  { id: "clock", name: "Clock", sub: "your clock design", on: true, draw: (g, t) => clockFace(g, t) },
+  { id: "answers", name: "Answers", sub: "book of answers", on: false, draw: (g, t) => stock(g, t, "answers", "") },
+];
+const SPECTRA = ["continuous", "vu meter", "bars", "characters", "symmetric"];
+let current = "clock";
+for (const p of PAGES) {
+  const b = document.createElement("button"); b.className = "pg"; b.dataset.id = p.id;
+  b.innerHTML = `<canvas width="320" height="170"></canvas><span><b>${p.name}</b><small class="state"></small></span>`;
+  b.addEventListener("click", () => { current = p.id; render(); });
+  p.el = b; $("#pagelist").append(b);
+}
+
+// ---------- the page panel ----------
+const choice = (opts, value, key) => `<span class="choices" data-key="${key}">${opts.map(([v, l]) => `<button class="choice" data-v="${v}" aria-pressed="${String(value) === String(v)}">${l}</button>`).join("")}</span>`;
+const showToggle = (p) => p.always ? `<p class="note">Power is the hub's home page, so it's always on.</p>` : `<div class="row"><span>show this page</span><span><button class="check" data-show aria-pressed="${p.on}">yes, when I tilt the hub</button></span></div>`;
+function panel(p) {
+  if (p.id === "clock") return `
+    <h1>Clock</h1><p>The hub's clock page. Pick a design, then put it on the hub.</p>
+    <div class="big"><canvas id="big" width="320" height="170"></canvas><div class="cap">how it will look</div></div>
+    <h2>design</h2><div class="cards" id="designs">${Object.entries(DESIGNS).map(([k, d]) => `<button class="card" data-design="${k}" aria-pressed="${k === S.design}"><canvas width="320" height="170"></canvas>${d.name}</button>`).join("")}</div>
+    <h2>colour</h2><div>${["#33ff99", "#ffb347", "#9fd8ff", "#ff78cd", "#ffffff"].map((c) => `<button class="sw" data-colour="${c}" style="background:${c}" aria-pressed="${c === S.colour}"></button>`).join(" ")}</div>
+    <details><summary>more options</summary>
+      <div class="row"><span>behind it</span>${choice([["dim", "your animation, dimmed"], ["black", "black"]], S.behind, "behind")}</div>
+      <div class="row"><span>date</span><span><button class="check" data-date aria-pressed="${S.date}">show the date</button></span></div>
+      <div class="row"><span>digits</span>${choice([["extruded", "extruded"], ["pixel", "pixel"], ["lcd", "lcd"], ["hatch", "hatch"]], "extruded", "digits")}</div>
+      <div class="row"><span>hours</span>${choice([["24", "24 h"], ["12", "12 h"]], "24", "hours")}</div>
+    </details>
+    ${showToggle(p)}
+    <div class="actions"><button class="btn go" data-send>put this clock on the hub</button><span class="note" id="sendnote">takes about a minute · the hub then shows it</span></div>`;
+  if (p.id === "anim") return `
+    <h1>Animation</h1><p>A moving picture that fills the hub's screen. It can also go behind the hub's own pages.</p>
+    <div class="big"><canvas id="big" width="320" height="170"></canvas><div class="cap">jellies · 90 frames</div></div>
+    <h2>picture</h2><div class="drop">drop a gif, png or jpg here, or <button class="btn">choose a file</button> <button class="btn">use the jellies</button></div>
+    <details><summary>more options</summary>
+      <div class="row"><span>darker</span>${choice([["none", "no"], ["little", "a little"], ["lot", "a lot"]], S.dim, "dim")}</div>
+      <div class="row"><span>fit</span>${choice([["fill", "fill the screen"], ["whole", "show it all"]], "fill", "fit")}</div>
+      <div class="row"><span>speed</span><span><input type="range" value="40" style="width:160px;accent-color:var(--fg)"> 100 ms a frame</span></div>
+    </details>
+    ${showToggle(p)}
+    <div class="actions"><button class="btn go" data-send>put this animation on the hub</button><span class="note" id="sendnote">takes about a minute and a half</span></div>`;
+  const bg = (key) => `<div class="row"><span>behind it</span><span><button class="check" data-bg="${key}" aria-pressed="${S.bg[key]}">your animation</button></span></div><p class="note">Tip: make the animation "darker" so the hub's text stays easy to read.</p>`;
+  if (p.id === "power") return `
+    <h1>Power</h1><p>The hub draws this page itself: its ports and power.</p>
+    <div class="big"><canvas id="big" width="320" height="170"></canvas><div class="cap">drawn by the hub · this is only a stand-in</div></div>
+    <h2>style</h2>${choice([[0, "style 1"], [1, "style 2"]], S.power, "power")}
+    ${bg("power")}${showToggle(p)}
+    <p class="note">Changes here go to the hub straight away.</p>`;
+  if (p.id === "spectrum") return `
+    <h1>Spectrum</h1><p>Music bars the hub draws itself. (They move once hubtty can send the hub your music; not yet.)</p>
+    <div class="big"><canvas id="big" width="320" height="170"></canvas><div class="cap">drawn by the hub · this is only a stand-in</div></div>
+    <h2>style</h2>${choice(SPECTRA.map((s, i) => [i, s]), S.spectrum, "spectrum")}
+    ${bg("spectrum")}${showToggle(p)}
+    <p class="note">Changes here go to the hub straight away.</p>`;
+  if (p.id === "player") return `
+    <h1>Player</h1><p>What's playing, drawn by the hub. It needs music info hubtty can't send yet, so it stays empty for now.</p>
+    <div class="big"><canvas id="big" width="320" height="170"></canvas><div class="cap">drawn by the hub · this is only a stand-in</div></div>
+    ${bg("player")}${showToggle(p)}
+    <p class="note">Changes here go to the hub straight away.</p>`;
+  return `
+    <h1>Answers</h1><p>The hub's "book of answers": ask a question, tilt, get an answer.</p>
+    <div class="big"><canvas id="big" width="320" height="170"></canvas><div class="cap">drawn by the hub</div></div>
+    ${showToggle(p)}`;
+}
+function render() {
+  const p = PAGES.find((x) => x.id === current);
+  $$(".pg").forEach((b) => { const pg = PAGES.find((x) => x.id === b.dataset.id); b.toggleAttribute("aria-current", pg.id === current); b.classList.toggle("off", !pg.on); b.querySelector(".state").textContent = pg.always ? "always on" : pg.on ? pg.sub : "off"; });
+  $("#main").innerHTML = panel(p);
+  $$("[data-key]").forEach((g) => $$(".choice", g).forEach((c) => c.addEventListener("click", () => {
+    $$(".choice", g).forEach((o) => o.setAttribute("aria-pressed", o === c));
+    const k = g.dataset.key; if (k in S) S[k] = isNaN(+c.dataset.v) ? c.dataset.v : +c.dataset.v;
+  })));
+  $$("[data-design]").forEach((b) => b.addEventListener("click", () => { S.design = b.dataset.design; render(); }));
+  $$("[data-colour]").forEach((b) => b.addEventListener("click", () => { S.colour = b.dataset.colour; render(); }));
+  $("[data-date]")?.addEventListener("click", (e) => { S.date = !S.date; e.target.setAttribute("aria-pressed", S.date); });
+  $$("[data-bg]").forEach((b) => b.addEventListener("click", () => { S.bg[b.dataset.bg] = !S.bg[b.dataset.bg]; b.setAttribute("aria-pressed", S.bg[b.dataset.bg]); }));
+  $("[data-show]")?.addEventListener("click", (e) => { p.on = !p.on; e.target.setAttribute("aria-pressed", p.on); render(); });
+  $("[data-send]")?.addEventListener("click", () => { let n = 0; const t = setInterval(() => { n += 5; $("#sendnote").textContent = `[${"#".repeat(n / 5)}${".".repeat(20 - n / 5)}] ${n}%`; if (n >= 100) { clearInterval(t); $("#sendnote").textContent = "done · the hub is showing it"; $("#now-showing").textContent = p.name.toLowerCase(); } }, 120); });
+}
+render();
+$("#open-settings").addEventListener("click", () => ($("#drawer").hidden = false));
+$("#close-settings").addEventListener("click", () => ($("#drawer").hidden = true));
+document.addEventListener("click", (e) => { if (e.target.classList.contains("check") && !e.target.matches("[data-show],[data-date],[data-bg]")) e.target.setAttribute("aria-pressed", e.target.getAttribute("aria-pressed") !== "true"); });
+
+function frame(ms) {
+  const t = ms / 1000;
+  for (const p of PAGES) p.draw(p.el.querySelector("canvas").getContext("2d"), t);
+  const big = $("#big"); if (big) PAGES.find((x) => x.id === current).draw(big.getContext("2d"), t);
+  $$("[data-design] canvas").forEach((c) => clockFace(c.getContext("2d"), t, c.parentElement.dataset.design));
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
