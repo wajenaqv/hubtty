@@ -123,9 +123,44 @@ c.y.qq.com, which sends your song titles there; hubtty doesn't.
 - An update: cmd 33, then 34 with the lengths and CRCs; the hub then pulls
   both images piece by piece (35/37, 36/38), the same way it pulls an
   animation. The tool shows "chip flash" and "nor flash" progress.
-- Not looked at yet: which microcontroller it is. The 4 bytes at offset
-  4096 of the chip image are what the update announces, which suggests a
-  bootloader in the first 4 KB and the app after it.
+- One firmware for the whole family: the same files serve the AudioX,
+  LinkX and HubX, which pick their behaviour from the hardware id. That's
+  why options for one device show up for all of them.
+
+### Inside the 1.3.2 images (read 2026-11-29, nothing changed or sent)
+
+- **Chip image** (212,100 bytes unpacked): an ARM Cortex-M4F program
+  (vector table at the start, FPU instructions), linked at `0x08008000`,
+  so a 32 KB bootloader sits below it; stack at `0x20016FA8` (92 KB+ of
+  RAM). Offset 4096 holds the version, `02 03 01 00` = 1.3.2: that's what
+  cmd 34 announces.
+- **NOR image** (4,092,028 bytes unpacked): starts with ARM code too. The
+  chip image refers to addresses at `0x9000_0000` and up hundreds of
+  times: the NOR chip is mapped into memory over QSPI and code runs from it
+  directly (execute in place), with the artwork alongside.
+- **Software**: FreeRTOS, the LVGL graphics library (`lv_port_gif.c` plays
+  the animation), built with Keil (`rvds/ARM_CM4F`).
+- **Chip family**: very likely Artery AT32F4 (the lights' driver is
+  `tmr2_ws2812.c`, Artery's naming; Cortex-M4F with memory-mapped QSPI).
+  Not confirmed down to the part number.
+- **Source layout**, from the file names left in the image:
+  `app/app/` `main.c`, `data.c`, `task_audio.c`, `task_gui.c`,
+  `task_system.c`, `task_usb.c`; `app/gui/gui_player.c`; `bsp/` `cpu.c`,
+  `flash.c`, `i2c.c`, `qspi.c`, `spi.c`, `timer.c`, `tmr2_ws2812.c` (the
+  two lights are WS2812 RGB LEDs), `uart.c`, `usb.c`; `driver/` `acc.c`
+  (the tilt sensor), `touch.c` (the AudioX's touch screen).
+- **Its own names for the serial commands**: `CMD_HANDSHAKE` (17),
+  `CMD_REQUIRE_CONFIG` (18), `CMD_CONFIG_DATA` (19), `CMD_DFU_BEGIN` (33),
+  `CMD_GIF_INFO` (49), `CMD_GIF_DOWNLOAD_CANCEL` (53), and two the web tool
+  doesn't send: `CMD_GIF_CLEAN` and `CMD_SWITCH_TO_GIF` (numbers not found
+  yet).
+- **Log messages worth knowing**: "HID player RX paused for GIF download"
+  (the player stops taking HID data during an animation upload), "GUI
+  player packet timeout: cmd=0x%02X", "HID custom CRC error", "gif nor
+  range error", "is_usb_port_connected = %d".
+- Not done yet: disassembling it (ARM Thumb-2) to see how each page
+  decides to draw the animation behind it, which would show why the
+  player doesn't on the HubX.
 
 ### Release notes (from the web tool)
 
@@ -157,7 +192,8 @@ c.y.qq.com, which sends your song titles there; hubtty doesn't.
 
 ## Open questions
 
-- Which chip, and how the firmware draws its pages (needs the firmware).
+- The exact chip part, and how the firmware draws its pages (needs the
+  firmware disassembled).
 - Whether the HubX can report its ports' power like the Z-NEO's cmd 9: the
   web tool has no such command for the HubX, but its power page measures
   it.
