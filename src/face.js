@@ -159,11 +159,14 @@ function trim(c, pad = 1) {
 export function clockGlyphs(style, colour, width = 300, twelve = false) {
   const st = STYLES[style];
   const widest = twelve ? "88:88 PM" : "88:88";
-  const measure = (px) => [...widest].reduce((w, ch) => w + (ch === " " ? charWidth(px) * 2 : trim(st.draw(ch, px)).width), 0);
+  // (AM / PM are drawn at half size, see smallLetters)
+  const measure = (px) => [...widest].reduce((w, ch) => w + (ch === " " ? charWidth(px) : "APM".includes(ch) ? trim(st.draw(ch, px * 0.5)).width + 1 : trim(st.draw(ch, px)).width), 0);
   let px = 10;
   while (px > 3 && measure(px) > width) px -= 0.5;
   const glyphs = {};
   for (const ch of CLOCK_CHARS) glyphs[ch] = tint(ch === " " ? canvas(charWidth(px) * 2, st.draw("8", px).height) : trim(st.draw(ch, px)), colour);
+  // AM / PM: the same style at about half the size, sitting on the digits' baseline
+  smallLetters(glyphs, (ch) => tint(trim(st.draw(ch, px * 0.5)), colour));
   // every digit as wide as the widest, so the clock doesn't shift as it ticks
   const dw = Math.max(...[..."0123456789"].map((d) => glyphs[d].width));
   for (const d of "0123456789") {
@@ -172,6 +175,21 @@ export function clockGlyphs(style, colour, width = 300, twelve = false) {
     glyphs[d] = c;
   }
   return glyphs;
+}
+
+/** Redraws A, P and M smaller and at the bottom of an image as tall as the
+ * digits, so "PM" reads as a small suffix on the time's baseline whatever
+ * way the hub lines glyphs up. The space before it shrinks too. */
+function smallLetters(glyphs, draw) {
+  const h = glyphs["8"].height;
+  for (const ch of "APM") {
+    if (!glyphs[ch]) continue;
+    const small = draw(ch);
+    const c = canvas(small.width + 1, h);
+    c.getContext("2d").drawImage(small, 0, h - small.height);
+    glyphs[ch] = c;
+  }
+  if (glyphs[" "]) glyphs[" "] = canvas(Math.max(2, Math.round(glyphs[" "].width / 2)), h);
 }
 
 /** Plain glyphs for small text; digits padded to one width, as the hub's '#' cells are. */
@@ -267,7 +285,11 @@ const dateGlyphs = (colour, px) => textGlyphs("0123456789-", colour, px);
 // the time in plain text, 24 h ("##:##") or 12 h ("##:## AM")
 const twelve = (face) => face.hours === "12";
 const hoursFormat = (face) => (twelve(face) ? 2 : 0);
-const timeGlyphs = (colour, px) => textGlyphs("0123456789: APM", colour, px);
+const timeGlyphs = (colour, px) => {
+  const g = textGlyphs("0123456789: APM", colour, px);
+  smallLetters(g, (ch) => tint(trim(textGlyph(ch, Math.max(7, px * 0.55)), 1), colour));
+  return g;
+};
 const showDate = (face) => face.date !== "off";
 const dateFormat = (face) => (face.date === "dmy" ? 1 : 0);
 
