@@ -1,3 +1,5 @@
+import { ART, PICKED } from "./clockart.js";
+
 // Watch faces: the digit styles (drawn as text characters, AfterGlow's
 // terminal look) and the HMFACE1 file the hub takes (docs/protocol.md).
 
@@ -120,6 +122,9 @@ export const STYLES = {
     },
   },
 };
+
+// AfterGlow's styles the owner picked (src/clockart.js has the others too)
+for (const k of PICKED) STYLES[k] = ART[k];
 
 /** Plain text in the mono font, for the date and the small extras. */
 function textGlyph(text, px) {

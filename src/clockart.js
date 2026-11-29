@@ -171,3 +171,6 @@ export const ART = {
   constellation: style("stars", constellation),
   circuit: style("circuit", circuit),
 };
+
+/** The ones hubtty offers, after the four of its own */
+export const PICKED = ["big", "doom", "isometric", "flip-dot"];
