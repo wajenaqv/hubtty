@@ -14,6 +14,8 @@ header { display: flex; align-items: baseline; gap: 22px; padding: 16px 26px; bo
 .logo .cursor { animation: blink 1.1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .logo .cursor { animation: none; } }
+/* minimised (main.js lookAtWindow): a running animation keeps the page making frames */
+.away .logo .cursor { animation: none; }
 .status { color: var(--dim); font-size: 15px; }
 .status b { color: var(--fg); font-weight: 400; }
 .status b::before { content: "● "; }

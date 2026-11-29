@@ -7,6 +7,7 @@ import "@fontsource/jetbrains-mono/500.css";
 import "@fontsource/jetbrains-mono/700.css";
 import "./style.css";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as gif from "./gif.js";
 import * as face from "./face.js";
 import * as stock from "./stockpages.js";
@@ -54,6 +55,9 @@ function firmwareNote(h) {
 }
 
 async function refresh() {
+  await lookAtWindow();
+  // minimised: nothing on the page is seen, so nothing is asked or redrawn
+  if (!onView) return;
   try {
     app = await call("state");
   } catch {
@@ -639,15 +643,40 @@ function frame(ms) {
     }
     if (styleEls.has(id)) face.preview(c.getContext("2d"), styleEls.get(id), new Date(), 0);
   });
-  requestAnimationFrame(frame);
 }
+
+// The previews are drawn about ten times a second (as often as the animation
+// changes, between 40 and 100 ms), and not at all while the window is
+// minimised: drawing them on every screen refresh, minimised or not, used
+// more than a whole processor core. WebView2 doesn't count a minimised
+// window as hidden, so the window itself is asked (in refresh, every 0.7 s).
+let onView = true, drawing = false, ready = false; // ready: the font is in
+const drawEvery = () => Math.min(100, Math.max(40, G.interval || 100));
+function drawLoop() {
+  if (!ready || !onView || document.hidden) return (drawing = false);
+  drawing = true;
+  requestAnimationFrame((ms) => {
+    frame(ms);
+    setTimeout(drawLoop, drawEvery() - 8);
+  });
+}
+async function lookAtWindow() {
+  if (inApp) {
+    const w = getCurrentWindow();
+    onView = !(await w.isMinimized().catch(() => false)) && (await w.isVisible().catch(() => true));
+    document.documentElement.classList.toggle("away", !onView);
+  }
+  if (onView && !document.hidden && !drawing) drawLoop();
+}
+document.addEventListener("visibilitychange", lookAtWindow);
 
 // the font must be in before any glyph is drawn
 Promise.all([document.fonts.load('700 10px "JetBrains Mono"'), document.fonts.load('500 12px "JetBrains Mono"')]).then(async () => {
   drawFace();
   render();
   refresh();
-  requestAnimationFrame(frame);
+  ready = true;
+  if (!drawing) drawLoop();
   // start with the jellies so the animation and backgrounds have something to show
   if (!G.frames.length) await jellies();
 });

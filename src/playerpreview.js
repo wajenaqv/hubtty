@@ -128,13 +128,16 @@ export function textGreys(text, w, h, size, font, centre) {
   return out;
 }
 
-function blit(g, greys, x0, y0, w, h, colour) {
-  const img = g.getImageData(x0, y0, w, h);
-  for (let i = 0; i < w * h; i++) {
-    const v = greys[i] / 3;
-    if (v) for (let k = 0; k < 3; k++) img.data[i * 4 + k] = img.data[i * 4 + k] * (1 - v) + colour[k] * v;
-  }
-  g.putImageData(img, x0, y0);
+/** The greys as a picture in `colour`, each grey its share of see-through, so
+ * drawing it mixes the text over what's there. Made once per text (memo):
+ * reading the page's pixels back to mix them by hand, on every frame, kept
+ * the graphics process busy. */
+function inked(greys, w, h, colour) {
+  const img = new ImageData(w, h);
+  for (let i = 0; i < w * h; i++) img.data.set([colour[0], colour[1], colour[2], Math.round((greys[i] / 3) * 255)], i * 4);
+  const c = new OffscreenCanvas(w, h);
+  c.getContext("2d").putImageData(img, 0, 0);
+  return c;
 }
 
 const cache = new Map();
@@ -162,12 +165,13 @@ export function drawPlayer(g, look, np) {
   g.drawImage(cover, 4, 4);
   g.restore();
   const white = [255, 255, 255], soft = [170, 210, 190];
+  const text = (key, s, x, y, w, h, size, centre, colour) => g.drawImage(memo(key, () => inked(textGreys(s, w, h, size, look.font, centre), w, h, colour)), x, y);
   if (look.layout === "strip") {
-    blit(g, memo(`s1|${song.title}|${look.font}`, () => textGreys(song.title, 320, 34, 24, look.font, true)), 0, 110, 320, 34, white);
-    blit(g, memo(`s2|${song.artist}|${look.font}`, () => textGreys(song.artist, 320, 22, 14, look.font, true)), 0, 146, 320, 22, soft);
+    text(`s1|${song.title}|${look.font}`, song.title, 0, 110, 320, 34, 24, true, white);
+    text(`s2|${song.artist}|${look.font}`, song.artist, 0, 146, 320, 22, 14, true, soft);
   } else {
     const centre = look.layout === "centred";
-    blit(g, memo(`t|${song.title}|${look.font}|${centre}`, () => textGreys(song.title, 196, 28, 21, look.font, centre)), 116, 7, 196, 28, white);
-    blit(g, memo(`a|${song.artist}|${look.font}|${centre}`, () => textGreys(song.artist, 196, 16, 12, look.font, centre)), 116, 38, 196, 16, soft);
+    text(`t|${song.title}|${look.font}|${centre}`, song.title, 116, 7, 196, 28, 21, centre, white);
+    text(`a|${song.artist}|${look.font}|${centre}`, song.artist, 116, 38, 196, 16, 12, centre, soft);
   }
 }
