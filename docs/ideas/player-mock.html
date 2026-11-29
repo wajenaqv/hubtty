@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>hubtty: the player's look (mock)</title>
+<link rel="stylesheet" href="/src/style.css">
+<style>
+  body { padding: 22px 30px 60px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px 26px; align-items: center; margin: 10px 0 18px; }
+  .bar b { color: var(--dim); font-weight: 400; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 18px; }
+  .tile { border: 2px solid var(--line); padding: 8px; background: #0a0d0b; }
+  .tile canvas { display: block; width: 100%; aspect-ratio: 320 / 170; image-rendering: pixelated; background: #000; }
+  .tile .cap { color: var(--dim); font-size: 14px; margin-top: 6px; }
+  .tile .cap b { color: var(--fg); font-weight: 400; }
+  h2 { margin-top: 26px; }
+</style>
+</head>
+<body>
+<h1>The player's look</h1>
+<p class="note">Mock at the hub's real size (320 x 170, shown bigger). Boxes are where the firmware puts our pictures: cover at (4, 4) 100 x 100, title at (116, 7) 196 x 28, artist at (116, 38) 196 x 16, and an unused strip at (0, 110) 320 x 60. Text arrives as 4 shades of grey, drawn here the way hubtty will make it. The hub's own progress bar, times and icons are left out: their exact place isn't known yet.</p>
+<div class="bar">
+  <b>song</b><span class="choices" id="song"></span>
+  <b>behind</b><span class="choices" id="bg"><button class="choice" data-v="anim" aria-pressed="true">your animation</button><button class="choice" data-v="black">black</button></span>
+  <b>boxes</b><span class="choices" id="guides"><button class="choice" data-v="1" aria-pressed="true">show</button><button class="choice" data-v="0">hide</button></span>
+</div>
+
+<h2>layouts</h2>
+<div class="grid" id="layouts"></div>
+<h2>cover styles</h2>
+<div class="grid" id="covers"></div>
+<h2>fonts</h2>
+<div class="grid" id="fonts"></div>
+
+<script type="module">
+const W = 320, H = 170;
+const SONGS = [
+  { title: "Midnight Static", artist: "The Phosphors", hue: [255, 120, 205], hue2: [110, 80, 255] },
+  { title: "A Much Longer Song Title That Will Not Fit", artist: "Someone & The Very Long Band Name", hue: [255, 179, 71], hue2: [255, 80, 60] },
+  { title: "Low Tide", artist: "Halcyon", hue: [120, 220, 255], hue2: [30, 80, 160] },
+];
+const S = { song: 0, bg: "anim", guides: true };
+const FONTS = {
+  segoe: { label: "Segoe UI semibold (now)", css: (px) => `600 ${px}px "Segoe UI", sans-serif` },
+  mono: { label: "JetBrains Mono bold", css: (px) => `700 ${px}px "JetBrains Mono", monospace` },
+  monoLight: { label: "JetBrains Mono regular", css: (px) => `500 ${px}px "JetBrains Mono", monospace` },
+  pixel: { label: "5 x 7 pixel", pixel: true },
+};
+
+// ---------- the cover (100 x 100, RGB, like what hubtty sends) ----------
+function sourceCover(song) {
+  // made-up album art: two discs of colour and stripes (no real covers in a mock)
+  const c = new OffscreenCanvas(100, 100), g = c.getContext("2d");
+  const [a, b] = [song.hue, song.hue2];
+  const gr = g.createLinearGradient(0, 0, 100, 100);
+  gr.addColorStop(0, `rgb(${b})`); gr.addColorStop(1, "#120818");
+  g.fillStyle = gr; g.fillRect(0, 0, 100, 100);
+  g.fillStyle = `rgb(${a})`; g.beginPath(); g.arc(62, 40, 26, 0, 7); g.fill();
+  g.fillStyle = "rgba(0,0,0,.35)"; for (let y = 58; y < 100; y += 6) g.fillRect(0, y, 100, 3);
+  g.fillStyle = "#fff"; g.beginPath(); g.arc(30, 70, 8, 0, 7); g.fill();
+  return g.getImageData(0, 0, 100, 100);
+}
+const lum = (d, i) => (0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2]) / 255;
+const COVERS = {
+  photo: { label: "the real cover (now)", draw: (g, src) => g.putImageData(src, 0, 0) },
+  ascii: { label: "characters, in its colours", draw(g, src) {
+    g.fillStyle = "#000"; g.fillRect(0, 0, 100, 100);
+    const RAMP = " .:-=+*#%@", cell = 5;
+    g.font = '700 6px "JetBrains Mono", monospace'; g.textBaseline = "top";
+    for (let y = 0; y < 100; y += cell + 1) for (let x = 0; x < 100; x += cell) {
+      const i = ((y + 2) * 100 + x + 2) * 4, d = src.data, l = lum(d, i);
+      g.fillStyle = `rgb(${d[i]},${d[i + 1]},${d[i + 2]})`;
+      g.fillText(RAMP[Math.min(9, Math.floor(l * 10))], x, y);
+    }
+  } },
+  green: { label: "characters, brand green", draw(g, src) {
+    g.fillStyle = "#000"; g.fillRect(0, 0, 100, 100);
+    const RAMP = " .:-=+*#%@";
+    g.font = '700 6px "JetBrains Mono", monospace'; g.textBaseline = "top";
+    for (let y = 0; y < 100; y += 6) for (let x = 0; x < 100; x += 5) {
+      const l = lum(src.data, ((y + 2) * 100 + x + 2) * 4);
+      g.fillStyle = `rgba(51,255,153,${0.35 + 0.65 * l})`;
+      g.fillText(RAMP[Math.min(9, Math.floor(l * 10))], x, y);
+    }
+  } },
+  duo: { label: "two-tone, brand green", draw(g, src) {
+    const out = g.createImageData(100, 100);
+    for (let i = 0; i < src.data.length; i += 4) {
+      const l = lum(src.data, i);
+      out.data[i] = 51 * l; out.data[i + 1] = 255 * l; out.data[i + 2] = 153 * l; out.data[i + 3] = 255;
+    }
+    g.putImageData(out, 0, 0);
+  } },
+  dots: { label: "dots (halftone)", draw(g, src) {
+    g.fillStyle = "#000"; g.fillRect(0, 0, 100, 100);
+    for (let y = 2; y < 100; y += 5) for (let x = 2; x < 100; x += 5) {
+      const i = (y * 100 + x) * 4, d = src.data, l = lum(d, i);
+      g.fillStyle = `rgb(${d[i]},${d[i + 1]},${d[i + 2]})`;
+      g.beginPath(); g.arc(x, y, 0.4 + 2.4 * l, 0, 7); g.fill();
+    }
+  } },
+  framed: { label: "smaller, in a terminal frame", draw(g, src) {
+    g.fillStyle = "#000"; g.fillRect(0, 0, 100, 100);
+    const c = new OffscreenCanvas(100, 100); c.getContext("2d").putImageData(src, 0, 0);
+    g.drawImage(c, 14, 14, 72, 72);
+    g.strokeStyle = "#33ff99"; g.lineWidth = 1; g.strokeRect(8.5, 8.5, 83, 83);
+    g.font = '700 9px "JetBrains Mono", monospace'; g.fillStyle = "#33ff99"; g.textBaseline = "top";
+    for (const [x, y] of [[5, 4], [88, 4], [5, 86], [88, 86]]) g.fillText("+", x, y);
+  } },
+  lower: { label: "smaller and lower (centred feel)", draw(g, src) {
+    g.fillStyle = "#000"; g.fillRect(0, 0, 100, 100);
+    const c = new OffscreenCanvas(100, 100); c.getContext("2d").putImageData(src, 0, 0);
+    g.drawImage(c, 12, 22, 76, 76);
+  } },
+};
+
+// ---------- text as the hub gets it: 4 greys, drawn at 4x and averaged ----------
+const PIX = { A: "01110100011000111111100011000110001", B: "11110100011000111110100011000111110", C: "01110100011000010000100001000101110", D: "11110100011000110001100011000111110", E: "11111100001000011110100001000011111", F: "11111100001000011110100001000010000", G: "01110100011000010111100011000101111", H: "10001100011000111111100011000110001", I: "01110001000010000100001000010001110", J: "00111000100001000010000101001001100", K: "10001100101010011000101001001010001", L: "10000100001000010000100001000011111", M: "10001110111010110101100011000110001", N: "10001110011010110011100011000110001", O: "01110100011000110001100011000101110", P: "11110100011000111110100001000010000", Q: "01110100011000110001101011001001101", R: "11110100011000111110101001001010001", S: "01111100001000001110000010000111110", T: "11111001000010000100001000010000100", U: "10001100011000110001100011000101110", V: "10001100011000110001100010101000100", W: "10001100011000110101101011010101010", X: "10001100010101000100010101000110001", Y: "10001100010101000100001000010000100", Z: "11111000010001000100010001000011111", " ": "00000000000000000000000000000000000", "&": "01100100101010001000101011001001101" };
+function textGreys(text, w, h, font, size, align, valign) {
+  const K = 4, c = new OffscreenCanvas(w * K, h * K), g = c.getContext("2d");
+  g.fillStyle = "#fff";
+  if (FONTS[font].pixel) {
+    const s = Math.max(1, Math.floor((size * K) / 8)), t = text.toUpperCase();
+    let tw = t.length * 6 * s;
+    const x0 = align === "center" ? Math.max(0, (w * K - tw) / 2) : 0, y0 = valign === "middle" ? (h * K - 7 * s) / 2 : 0;
+    [...t].forEach((ch, i) => { const p = PIX[ch] || PIX[" "]; for (let k = 0; k < 35; k++) if (p[k] === "1") g.fillRect(x0 + (i * 6 + (k % 5)) * s, y0 + Math.floor(k / 5) * s, s, s); });
+  } else {
+    g.font = FONTS[font].css(size * K); g.textBaseline = valign === "middle" ? "middle" : "top"; g.textAlign = align === "center" ? "center" : "left";
+    let s = text;
+    while (s.length > 1 && g.measureText(s).width > w * K) s = s.slice(0, -2) + "…";
+    g.fillText(s, align === "center" ? (w * K) / 2 : 0, valign === "middle" ? (h * K) / 2 : K);
+  }
+  const d = g.getImageData(0, 0, w * K, h * K).data, out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let sum = 0;
+    for (let dy = 0; dy < K; dy++) for (let dx = 0; dx < K; dx++) sum += d[(((y * K + dy) * w * K) + x * K + dx) * 4];
+    out[y * w + x] = Math.min(3, Math.round((sum / (K * K) / 255) * 3));
+  }
+  return out;
+}
+function blitGreys(g, greys, x0, y0, w, h, colour = [255, 255, 255]) {
+  const img = g.getImageData(x0, y0, w, h);
+  for (let i = 0; i < w * h; i++) {
+    const v = greys[i] / 3;
+    if (!v) continue;
+    for (let k = 0; k < 3; k++) img.data[i * 4 + k] = img.data[i * 4 + k] * (1 - v) + colour[k] * v;
+  }
+  g.putImageData(img, x0, y0);
+}
+
+// ---------- the screen ----------
+function background(g, t) {
+  g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+  if (S.bg !== "anim") return;
+  for (let i = 0; i < 4; i++) {
+    const x = 40 + i * 80 + Math.sin(t / 900 + i) * 8, y = 70 + Math.cos(t / 700 + i * 2) * 14;
+    g.fillStyle = ["#3a1530", "#1e1a40", "#3a2a12", "#12302a"][i];
+    g.beginPath(); g.ellipse(x, y, 30, 16, 0, Math.PI, 0); g.fill(); g.fillRect(x - 2, y, 4, 46);
+  }
+}
+function guides(g, layout) {
+  if (!S.guides) return;
+  g.setLineDash([3, 3]); g.strokeStyle = "rgba(255,179,71,.55)"; g.lineWidth = 1;
+  for (const [x, y, w, h] of [[4, 4, 100, 100], [116, 7, 196, 28], [116, 38, 196, 16], [0, 110, 320, 60]]) g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  g.setLineDash([]);
+}
+function screen(canvas, { cover = "photo", font = "segoe", layout = "now" }, t) {
+  const g = canvas.getContext("2d", { willReadFrequently: true });
+  const song = SONGS[S.song];
+  background(g, t);
+  // cover: rounded square at (4, 4)
+  const cc = new OffscreenCanvas(100, 100), cg = cc.getContext("2d");
+  COVERS[cover].draw(cg, sourceCover(song));
+  g.save(); g.beginPath(); g.roundRect(4, 4, 100, 100, 8); g.clip(); g.drawImage(cc, 4, 4); g.restore();
+  if (layout === "strip") {
+    // top boxes left blank; the strip carries a big centred title and the artist
+    blitGreys(g, textGreys(song.title, 320, 34, font, 24, "center", "middle"), 0, 110, 320, 34);
+    blitGreys(g, textGreys(song.artist, 320, 22, font, 14, "center", "middle"), 0, 144, 320, 22, [160, 200, 180]);
+  } else {
+    const al = layout === "centred" ? "center" : "left", va = layout === "centred" ? "middle" : "top";
+    blitGreys(g, textGreys(song.title, 196, 28, font, 21, al, va), 116, 7, 196, 28);
+    blitGreys(g, textGreys(song.artist, 196, 16, font, 12, al, va), 116, 38, 196, 16, [160, 200, 180]);
+  }
+  guides(g, layout);
+}
+
+// ---------- the page ----------
+const tile = (id, cap, opts) => `<div class="tile"><canvas width="320" height="170" data-o='${JSON.stringify(opts)}'></canvas><div class="cap">${cap}</div></div>`;
+document.getElementById("layouts").innerHTML = [
+  tile("l1", "<b>as now</b>: text at the top-left of its boxes", { layout: "now" }),
+  tile("l2", "<b>centred in the boxes</b>: title and artist centred, top to bottom too", { layout: "centred", font: "mono" }),
+  tile("l3", "<b>big text in the bottom strip</b>: the top boxes blank, title and artist across the whole width", { layout: "strip", font: "mono" }),
+].join("");
+document.getElementById("covers").innerHTML = Object.entries(COVERS).map(([k, c]) => tile(k, `<b>${c.label}</b>`, { cover: k, font: "mono", layout: "centred" })).join("");
+document.getElementById("fonts").innerHTML = Object.entries(FONTS).map(([k, f]) => tile(k, `<b>${f.label}</b>`, { font: k, layout: "centred" })).join("");
+document.getElementById("song").innerHTML = SONGS.map((s, i) => `<button class="choice" data-v="${i}" aria-pressed="${i === 0}">${i === 1 ? "a long title" : s.title.toLowerCase()}</button>`).join("");
+document.addEventListener("click", (e) => {
+  const b = e.target.closest(".choice"); if (!b) return;
+  const grp = b.parentElement.id;
+  b.parentElement.querySelectorAll(".choice").forEach((x) => x.setAttribute("aria-pressed", x === b));
+  if (grp === "song") S.song = +b.dataset.v; else if (grp === "bg") S.bg = b.dataset.v; else if (grp === "guides") S.guides = b.dataset.v === "1";
+});
+await document.fonts.load('700 12px "JetBrains Mono"'); await document.fonts.load('500 12px "JetBrains Mono"');
+function frame(t) { document.querySelectorAll("canvas[data-o]").forEach((c) => screen(c, JSON.parse(c.dataset.o), t)); setTimeout(() => requestAnimationFrame(frame), 120); }
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
