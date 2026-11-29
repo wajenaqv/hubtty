@@ -339,7 +339,7 @@ function clockStatsFace(face) {
   const cs = cellSize(clock);
   // the whole block (time, date, stats) centred top to bottom
   const statsH = 16, dateH = showDate(face) ? 20 : 0;
-  const top = Math.max(4, Math.round((170 - (cs.h + 6 + dateH + 4 + statsH)) / 2));
+  const top = face.place === "top" ? 6 : Math.max(4, Math.round((170 - (cs.h + 6 + dateH + 4 + statsH)) / 2));
   const els = [{ ...clock, x: Math.round((320 - cs.w) / 2), y: top, w: cs.w, h: cs.h, align: 1, interval: 100, role: 0 }];
   let y = top + cs.h + 6;
   if (showDate(face)) {

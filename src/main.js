@@ -141,6 +141,12 @@ addEventListener("drop", async (e) => {
 // ---------- the clock ----------
 const F = { ...face.DEFAULT_FACE, ...JSON.parse(localStorage.getItem("hubtty:face") || "null") };
 const saveFace = () => localStorage.setItem("hubtty:face", JSON.stringify(F));
+// clocks saved before centring was the default sat at the top: centre them once
+if (!localStorage.getItem("hubtty:centred")) {
+  F.place = "centre";
+  saveFace();
+  localStorage.setItem("hubtty:centred", "1");
+}
 let faceEls = [], designEls = {};
 function faceBackground() {
   if (F.behind === "black" || !G.frames.length) return [];
@@ -171,6 +177,7 @@ function panel(p) {
     <h2>design</h2>
     <div class="cards">${Object.entries(face.FACE_TEMPLATES).map(([k, t]) => `<button class="card" data-design="${k}" aria-pressed="${k === F.template}"><canvas width="320" height="170"></canvas>${t.label}</button>`).join("")}</div>
     <p class="note">${face.FACE_TEMPLATES[F.template].note}</p>
+    ${digits ? `<h2>position</h2><div class="row"><span>on the screen</span>${choice("place", F.template === "clock" ? [["centre", "centred"], ["top", "near the top"], ["left", "on the left"]] : [["centre", "centred"], ["top", "near the top"]], F.place === "left" && F.template !== "clock" ? "centre" : F.place)}</div>` : ""}
     <h2>colour</h2>
     <div>${["#33ff99", "#ffb347", "#9fd8ff", "#ff78cd", "#ffffff"].map((c) => `<button class="sw" data-colour="${c}" style="background:${c}" aria-pressed="${c === F.colour}" title="${c}"></button>`).join("")}<input type="color" id="custom" value="${F.colour}" title="any colour"></div>
     <h2>time and date</h2>
@@ -181,7 +188,6 @@ function panel(p) {
     ${digits ? `<h2>digits</h2><div class="row"><span>style</span>${choice("style", Object.entries(face.STYLES).map(([k, s]) => [k, s.label]), F.style)}</div>` : ""}
     <h2>layout</h2>
     <div class="row"><span>behind it</span>${choice("behind", [["loop", "your animation, dimmed"], ["still", "a still of it"], ["black", "black"]], F.behind)}</div>
-    ${F.template === "clock" ? `<div class="row"><span>place</span>${choice("place", [["centre", "centre"], ["top", "top"], ["left", "left"]], F.place)}</div>` : ""}
     <h2>on the hub</h2>
     ${showRow(p)}
     <div class="actions"><button class="btn go" data-send="clock">put this clock on the hub</button>${nowBtn}<span class="note" id="sendnote">takes under a minute · the hub then shows it</span></div>`;
