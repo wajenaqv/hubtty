@@ -44,7 +44,8 @@
   <div class="set"><b>music and sound</b><span class="why">What's playing, for the player page, and sound levels for the spectrum. Never the microphone; nothing is kept.</span><span class="ctl"><button class="check" data-opt="music">send</button></span></div>
   <h2>hubtty</h2>
   <div class="set"><b>start at login</b><span class="why">So the hub's clock keeps going after a restart.</span><span class="ctl"><button class="check" id="s-autostart">yes</button></span></div>
-  <p class="note">Everything stays on this computer: hubtty only talks to the hub, over USB.</p>
+  <div class="set"><b>updates</b><span class="why">Looks for a new hubtty on GitHub once a day and gets it ready. Nothing installs until you click it. <span id="u-status"></span></span><span class="ctl"><button class="check" data-opt="updates">check daily</button> <button class="btn" id="u-go" hidden></button></span></div>
+  <p class="note">Everything else stays on this computer: hubtty talks to the hub over USB, and to GitHub only for that daily look. <span id="u-version"></span></p>
   <details><summary>log</summary><pre class="log" id="log"></pre></details>
 </div>
 </body>

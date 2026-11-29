@@ -13,6 +13,7 @@ mod playerlook;
 mod ports;
 mod protocol;
 mod status;
+mod updates;
 
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::Ordering;
@@ -34,6 +35,9 @@ struct Settings {
     /// the face last put on the hub is the power face (see status::ports_status)
     #[serde(default)]
     ports_face: bool,
+    /// look for a new version once a day (updates.rs)
+    #[serde(default = "yes")]
+    check_updates: bool,
 }
 
 fn yes() -> bool {
@@ -42,7 +46,7 @@ fn yes() -> bool {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { send_cpu: true, send_memory: true, send_music: true, player_look: playerlook::PlayerLook::default(), ports_face: false }
+        Settings { send_cpu: true, send_memory: true, send_music: true, player_look: playerlook::PlayerLook::default(), ports_face: false, check_updates: true }
     }
 }
 
@@ -75,6 +79,8 @@ struct AppState {
     send_music: bool,
     player_look: playerlook::PlayerLook,
     autostart: bool,
+    check_updates: bool,
+    version: String,
 }
 
 #[tauri::command]
@@ -88,6 +94,8 @@ fn state(app: AppHandle, hub: tauri::State<hub::Hub>, sender: tauri::State<statu
         send_music: sender.options.music.load(Ordering::Relaxed),
         player_look: *sender.look.lock().unwrap(),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
+        check_updates: app.state::<updates::Updates>().on.load(Ordering::Relaxed),
+        version: app.package_info().version.to_string(),
     }
 }
 
@@ -128,6 +136,7 @@ fn set_option(app: AppHandle, sender: tauri::State<status::Sender>, name: String
         "cpu" => sender.options.cpu.store(on, Ordering::Relaxed),
         "memory" => sender.options.memory.store(on, Ordering::Relaxed),
         "music" => sender.options.music.store(on, Ordering::Relaxed),
+        "updates" => app.state::<updates::Updates>().on.store(on, Ordering::Relaxed),
         _ => return,
     }
     save(&app, &sender);
@@ -141,6 +150,7 @@ fn save(app: &AppHandle, sender: &status::Sender) {
         send_music: sender.options.music.load(Ordering::Relaxed),
         player_look: *sender.look.lock().unwrap(),
         ports_face: sender.options.ports_face.load(Ordering::Relaxed),
+        check_updates: app.state::<updates::Updates>().on.load(Ordering::Relaxed),
     });
 }
 
@@ -206,6 +216,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?,
         ],
     )?;
+    updates::set_menu(app, menu.clone());
     let autostart_item = autostart.clone();
     let tray = TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().unwrap().clone())
@@ -214,6 +225,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, e| match e.id.as_ref() {
             "open" => show_window(app),
+            updates::MENU_ID => updates::install(app),
             "quit" => app.exit(0),
             "autostart" => {
                 let a = app.autolaunch();
@@ -284,12 +296,15 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_window(app)))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![state, show_page, send_gif, send_face, set_option, set_autostart, set_hub_look, set_player_look])
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![state, show_page, send_gif, send_face, set_option, set_autostart, set_hub_look, set_player_look, updates::update_state, updates::check_update, updates::install_update])
         .setup(|app| {
             let settings = load_settings(app.handle());
             app.manage(hub::Hub::start());
             app.manage(status::Sender::start(settings.send_cpu, settings.send_memory, settings.send_music, settings.ports_face, settings.player_look));
+            app.manage(updates::Updates::new(settings.check_updates));
             build_tray(app.handle())?;
+            updates::start(app.handle());
             show_own_power(app.handle());
             // development builds open the window straight away
             #[cfg(debug_assertions)]

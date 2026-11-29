@@ -11,16 +11,40 @@
   },
   "app": {
     "windows": [],
-    "security": { "csp": null }
+    "security": {
+      "csp": null
+    }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "publisher": "Mohammad Wajih",
     "copyright": "© 2026 Mohammad Wajih. MIT License.",
     "category": "Utility",
     "shortDescription": "A local controller for the HM Lab HubX's screen",
-    "windows": { "nsis": { "installMode": "currentUser" } },
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"]
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIyRDFFMEU2MTk5MEEwRUYKUldUdm9KQVo1dURSSWx6bXZnM2FZTHF0Y1ZuZUlOSzNYNjNEaHZxQWF3bXdUU3dNajQ4T0VUN3YK",
+      "endpoints": [
+        "https://github.com/wajenaqv/hubtty/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "quiet"
+      }
+    }
   }
 }

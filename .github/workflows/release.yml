@@ -1,0 +1,71 @@
+name: release
+
+# Push a version tag to build hubtty for Windows:
+#   git tag v0.1.0 && git push origin v0.1.0
+# This makes a DRAFT GitHub Release with
+#   hubtty_<version>_x64-setup.exe   (the installer, unsigned)
+# plus what in-app updates use: the installer's .sig and latest.json (signed
+# with the TAURI_SIGNING_PRIVATE_KEY secret). Try the draft, then press
+# Publish: installed copies only see published releases.
+# Steps and the update key: docs/releasing.md.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # In-app updates: without the key and its public half, stop now rather
+      # than after a long build (docs/releasing.md)
+      - name: Check the update key
+        shell: bash
+        env:
+          UPDATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$UPDATE_KEY" ] || [ -z "$(jq -r '.plugins.updater.pubkey' src-tauri/tauri.conf.json)" ]; then
+            echo "Set the TAURI_SIGNING_PRIVATE_KEY secret and plugins.updater.pubkey in tauri.conf.json." >&2
+            exit 1
+          fi
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - run: bun install --frozen-lockfile
+
+      - name: Read the release notes
+        id: notes
+        shell: bash
+        run: |
+          {
+            echo "body<<END_OF_NOTES"
+            cat .github/release-notes.md
+            echo "END_OF_NOTES"
+          } >> "$GITHUB_OUTPUT"
+
+      # Unsigned: Windows shows "Windows protected your PC" (More info -> Run anyway).
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: hubtty ${{ github.ref_name }}
+          releaseBody: ${{ steps.notes.outputs.body }}
+          releaseDraft: true
+          includeUpdaterJson: true
+          args: --bundles nsis --config src-tauri/tauri.release.conf.json

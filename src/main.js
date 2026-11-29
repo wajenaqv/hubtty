@@ -45,6 +45,14 @@ let app = null;
 const npSeen = { pos: -1, title: "", at: 0 };
 const hub = () => app?.hub;
 const look = () => (hub()?.connected ? hub().look : null);
+/** hubtty was worked out on firmware 1.3.2 (0x010302): say so on any other */
+const TESTED_FIRMWARE = 0x010302;
+function firmwareNote(h) {
+  const f = h?.info?.firmware;
+  if (!f || f === TESTED_FIRMWARE) return "";
+  return ` · <span class="warn">firmware ${f >> 16}.${(f >> 8) & 255}.${f & 255}: hubtty was tested on 1.3.2, so some things may not work</span>`;
+}
+
 async function refresh() {
   try {
     app = await call("state");
@@ -58,7 +66,7 @@ async function refresh() {
   const h = hub(), conn = !!h?.connected, sending = !!app?.status?.connected;
   const showingNow = PAGES.find((p) => p.p === h?.page);
   $("#status").innerHTML = conn
-    ? `<b>HubX connected</b> · ${sending ? "sending the time" : '<span class="warn">not sending the time</span>'}${showingNow ? ` · showing: ${showingNow.name.toLowerCase()}` : ""}`
+    ? `<b>HubX connected</b> · ${sending ? "sending the time" : '<span class="warn">not sending the time</span>'}${showingNow ? ` · showing: ${showingNow.name.toLowerCase()}` : ""}${firmwareNote(h)}`
     : h?.problem
       ? `<span class="warn">${h.problem}</span>`
       : "looking for the hub…";
@@ -512,6 +520,15 @@ function updateSettings() {
     $('[data-opt="cpu"]').setAttribute("aria-pressed", app.send_cpu);
     $('[data-opt="memory"]').setAttribute("aria-pressed", app.send_memory);
     $('[data-opt="music"]').setAttribute("aria-pressed", app.send_music);
+    $('[data-opt="updates"]').setAttribute("aria-pressed", app.check_updates);
+    $("#u-version").textContent = `hubtty ${app.version}`;
+    call("update_state").then((u) => {
+      $("#u-status").textContent = u.text ? `(${u.text})` : "";
+      const go = $("#u-go");
+      go.hidden = u.state === "off" || u.state === "checking" || u.state === "downloading";
+      go.textContent = u.state === "ready" ? "restart to update" : "check now";
+      go.dataset.act = u.state === "ready" ? "install_update" : "check_update";
+    }).catch(() => {});
     $("#log").textContent = app.hub.log.join("\n");
   }
 }
@@ -551,6 +568,7 @@ $("#s-bright").addEventListener("keydown", (e) => {
 });
 $("#s-dimmer").addEventListener("click", () => setBright(brightNow() - 10));
 $("#s-brighter").addEventListener("click", () => setBright(brightNow() + 10));
+$("#u-go").addEventListener("click", (e) => call(e.target.dataset.act).then(refresh));
 $("#s-autostart").addEventListener("click", (e) => call("set_autostart", { on: e.target.getAttribute("aria-pressed") !== "true" }).then(refresh));
 $$("[data-opt]").forEach((b) => b.addEventListener("click", () => call("set_option", { name: b.dataset.opt, on: b.getAttribute("aria-pressed") !== "true" }).then(refresh)));
 
