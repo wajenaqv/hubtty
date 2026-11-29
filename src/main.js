@@ -25,9 +25,7 @@ const meter = (share, width = 20) => {
 const PAGES = [
   { id: "power", p: 2, name: "Power", sub: "ports and watts", bg: 1, always: true },
   { id: "anim", p: 4, name: "Animation", sub: "your moving picture" },
-  // (the hub keeps a "behind it" bit for the player, 4, but this firmware
-  // never draws the animation there: checked on the owner's hub)
-  { id: "player", p: 7, name: "Player", sub: "what's playing" },
+  { id: "player", p: 7, name: "Player", sub: "what's playing", bg: 4 },
   { id: "spectrum", p: 5, name: "Spectrum", sub: "music bars", bg: 8 },
   { id: "clock", p: 3, name: "Clock", sub: "your clock design", bg: 16 },
   { id: "answers", p: 6, name: "Answers", sub: "book of answers" },
@@ -233,8 +231,7 @@ function panel(p) {
     <h2>behind it</h2>${bgRow(p)}${onHub(showRow(p))}`;
   if (p.id === "player") return `<h1>Player</h1><p>What's playing on this computer (Spotify, a browser, any player Windows knows about): cover, title, artist and how far in.</p>${stand("close to what the hub draws, with what's playing now (the hub gets the real cover)")}
     <h2>playing now</h2><div class="now" id="nowbox"></div><p class="note">What hubtty is sending the hub right now. It only goes to the hub, over USB; switch it off in settings.</p>
-    <p class="note">The hub draws this page on its own background: your animation can't go behind it.</p>
-    ${onHub(showRow(p))}`;
+    <h2>behind it</h2>${bgRow(p)}${onHub(showRow(p))}`;
   return `<h1>Answers</h1><p>The hub's book of answers: ask it a question, tilt it, get an answer.</p>${stand("close to what the hub draws")}
     ${onHub(showRow(p))}`;
 }

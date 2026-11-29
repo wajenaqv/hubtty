@@ -24,8 +24,8 @@ id the hub sends in its hello (`hw_id & 0xFF00`):
 
 Some web-tool options exist only for one of them; a HubX quietly ignores
 (or resets) the rest. Found so far: the power page style is AudioX only;
-the spectrum background bit 2 is AudioX only; the HubX keeps the player
-background bit (4) but its firmware 1.3.2 never draws the animation there.
+the spectrum background bit 2 is AudioX only. (The player background
+seemed missing on the HubX too: it was the frame count, see below.)
 
 ## Every serial command the web tool knows
 
