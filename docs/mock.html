@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>HubX: mock</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  /* Mock only: fake device, nothing is sent anywhere. */
+  :root {
+    --bg: #000000; --panel: #050806; --line: #1d3328; --fg: #33ff99; --dim: #4d8f6e;
+    --accent: #7dffc0; --bright: #ffffff; --warn: #ffb347; --glow: 51, 255, 153;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.5 "JetBrains Mono", "Cascadia Mono", Consolas, monospace; font-variant-ligatures: none; }
+  body { display: grid; grid-template-columns: 200px 1fr; min-height: 100vh; }
+  ::selection { background: var(--fg); color: var(--bg); }
+  a { color: var(--accent); }
+
+  /* sidebar */
+  nav { border-right: 1px solid var(--line); padding: 18px 14px; display: flex; flex-direction: column; gap: 2px; }
+  .logo { color: var(--bright); white-space: pre; font-size: 10px; line-height: 1.15; margin-bottom: 18px; text-shadow: 0 0 6px rgba(var(--glow), .45); }
+  nav button { all: unset; cursor: pointer; padding: 3px 6px; color: var(--dim); }
+  nav button::before { content: "  "; white-space: pre; }
+  nav button:hover { color: var(--fg); }
+  nav button[aria-current="page"] { color: var(--fg); text-shadow: 0 0 6px rgba(var(--glow), .45); }
+  nav button[aria-current="page"]::before { content: "> "; }
+  .navstatus { margin-top: auto; color: var(--dim); font-size: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+
+  main { padding: 22px 28px 60px; max-width: 980px; }
+  h1 { font-size: 13px; font-weight: 400; color: var(--dim); margin: 0 0 16px; }
+  h1 b { color: var(--fg); font-weight: 400; }
+  h2 { font-size: 13px; font-weight: 400; color: var(--accent); margin: 22px 0 8px; }
+  .box { border: 1px solid var(--line); background: var(--panel); padding: 12px 14px; }
+  .row { display: grid; grid-template-columns: 170px 1fr; gap: 10px; align-items: center; min-height: 28px; }
+  .row > :first-child { color: var(--dim); }
+  .note { color: var(--dim); font-size: 12px; }
+  .warn { color: var(--warn); }
+  .on { color: var(--fg); }
+  .dot::before { content: "● "; }
+  .dot.off::before { color: var(--dim); }
+  .grid2 { display: grid; grid-template-columns: auto 1fr; gap: 24px; align-items: start; }
+
+  /* controls: terminal look */
+  .btn { all: unset; cursor: pointer; color: var(--fg); white-space: nowrap; }
+  .btn::before { content: "[ "; color: var(--dim); }
+  .btn::after { content: " ]"; color: var(--dim); }
+  .btn:hover { color: var(--bright); text-shadow: 0 0 6px rgba(var(--glow), .5); }
+  .btn.primary { color: var(--bright); }
+  .btn[disabled] { color: var(--dim); cursor: default; text-shadow: none; }
+  .choices { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .choice { all: unset; cursor: pointer; color: var(--dim); }
+  .choice::before { content: "( ) "; }
+  .choice[aria-pressed="true"] { color: var(--fg); }
+  .choice[aria-pressed="true"]::before { content: "(•) "; }
+  .check { all: unset; cursor: pointer; color: var(--dim); }
+  .check::before { content: "[ ] "; }
+  .check[aria-pressed="true"] { color: var(--fg); }
+  .check[aria-pressed="true"]::before { content: "[x] "; }
+  input[type=range] { width: 200px; accent-color: var(--fg); }
+  input[type=color] { width: 34px; height: 20px; border: 1px solid var(--line); background: none; padding: 0; }
+  .meter { white-space: pre; }
+
+  /* the hub's screen, 320 x 170, drawn at 2x */
+  .screen { width: 640px; height: 340px; border: 1px solid var(--line); background: #000; image-rendering: pixelated; display: block; }
+  .screen-wrap { display: inline-block; padding: 10px; border: 1px solid var(--line); background: #0a0d0b; }
+  .screen-cap { color: var(--dim); font-size: 12px; margin-top: 6px; display: flex; justify-content: space-between; }
+
+  .pages { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; max-width: 640px; }
+  .page { all: unset; cursor: pointer; border: 1px solid var(--line); padding: 10px; color: var(--dim); }
+  .page b { display: block; font-weight: 400; color: var(--fg); }
+  .page[aria-pressed="true"] { border-color: var(--fg); box-shadow: 0 0 8px rgba(var(--glow), .25); }
+  .page[disabled] { opacity: .45; cursor: default; }
+
+  .fonts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .font { all: unset; cursor: pointer; border: 1px solid var(--line); padding: 6px; text-align: center; color: var(--dim); font-size: 11px; }
+  .font canvas { display: block; width: 100%; height: 44px; margin-bottom: 4px; background: #000; }
+  .font[aria-pressed="true"] { border-color: var(--fg); color: var(--fg); }
+
+  .wallpapers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .wp { all: unset; cursor: pointer; border: 1px solid var(--line); padding: 6px; color: var(--dim); font-size: 11px; }
+  .wp div { height: 56px; background: #000; margin-bottom: 4px; overflow: hidden; font-size: 7px; line-height: 7px; white-space: pre; }
+  .wp[aria-pressed="true"] { border-color: var(--fg); color: var(--fg); }
+
+  .log { white-space: pre-wrap; color: var(--dim); font-size: 12px; max-height: 150px; overflow: auto; }
+  .tray { width: 260px; border: 1px solid var(--line); background: #0b0f0d; padding: 6px 0; }
+  .tray div { padding: 4px 14px; color: var(--fg); }
+  .tray .sep { border-top: 1px solid var(--line); margin: 4px 0; padding: 0; }
+  .tray .muted { color: var(--dim); }
+  [hidden] { display: none !important; }
+  .mocknote { position: fixed; right: 12px; bottom: 10px; color: var(--dim); font-size: 11px; border: 1px dashed var(--line); padding: 4px 8px; }
+</style>
+</head>
+<body>
+<nav aria-label="Pages">
+  <div class="logo" aria-label="HubX">  __ __     __   _  __
+ / // /_ __/ /  | |/_/
+/ _  / // / _ \_>  <
+/_//_/\_,_/_.__/_/|_|</div>
+  <button data-go="screen" aria-current="page">screen</button>
+  <button data-go="gif">gif</button>
+  <button data-go="face">watch face</button>
+  <button data-go="settings">settings</button>
+  <button data-go="tray">tray</button>
+  <div class="navstatus">
+    <div class="dot" id="nav-conn">HM HubX on COM3</div>
+    <div class="dot" id="nav-time">sending time</div>
+  </div>
+</nav>
+
+<main>
+  <!-- SCREEN -->
+  <section data-page="screen">
+    <h1>hubx <b>screen</b> · what the hub shows right now</h1>
+    <div class="grid2">
+      <div>
+        <div class="screen-wrap"><canvas class="screen" id="live" width="320" height="170"></canvas>
+          <div class="screen-cap"><span id="live-cap">watch face</span><span>320 × 170</span></div></div>
+      </div>
+    </div>
+    <h2>show</h2>
+    <div class="pages" id="pages">
+      <button class="page" data-p="3" aria-pressed="true"><b>watch face</b>your clock</button>
+      <button class="page" data-p="4"><b>gif</b>your animation</button>
+      <button class="page" data-p="2"><b>power</b>the hub's ports</button>
+      <button class="page" data-p="7"><b>player</b>needs now-playing ¹</button>
+      <button class="page" data-p="5"><b>spectrum</b>needs audio levels ¹</button>
+      <button class="page" data-p="6"><b>answers</b>book of answers</button>
+    </div>
+    <p class="note">¹ Player and spectrum need messages we haven't decoded yet; they come later.</p>
+    <h2>device</h2>
+    <div class="box">
+      <div class="row"><span>connected</span><span class="dot" id="dev-conn">HM HubX · serial COM3 · HID</span></div>
+      <div class="row"><span>firmware</span><span>0x0109 · flash 16 MB · up to 100 GIF frames</span></div>
+      <div class="row"><span>time and stats</span><span class="dot" id="dev-time">sent every second · 19:42:07 · cpu 12% · mem 41%</span></div>
+      <div class="row"><span>brightness</span><span><input type="range" min="0" max="100" value="60" id="bright"> <span id="bright-v">60%</span></span></div>
+    </div>
+  </section>
+
+  <!-- GIF -->
+  <section data-page="gif" hidden>
+    <h1>hubx <b>gif</b> · the hub's full-screen animation</h1>
+    <div class="grid2">
+      <div class="screen-wrap"><canvas class="screen" id="gifprev" width="320" height="170"></canvas>
+        <div class="screen-cap"><span id="gif-cap">jellies · 90 frames · 100 ms</span><span>preview</span></div></div>
+    </div>
+    <h2>from</h2>
+    <div class="choices" id="gif-src">
+      <button class="choice" data-v="file" aria-pressed="false">a file (gif / png / mp4)</button>
+      <button class="choice" data-v="afterglow" aria-pressed="true">an AfterGlow wallpaper</button>
+    </div>
+    <div id="gif-file" hidden class="box" style="margin-top:10px">
+      <div class="row"><span>file</span><span><button class="btn">choose…</button> <span class="note">or drop it on this window</span></span></div>
+    </div>
+    <div id="gif-ag" class="wallpapers" style="margin-top:10px"></div>
+    <h2>shape</h2>
+    <div class="box">
+      <div class="row"><span>frames</span><span><input type="range" min="10" max="100" value="90" id="gif-frames"> <span id="gif-frames-v">90</span></span></div>
+      <div class="row"><span>speed</span><span><input type="range" min="40" max="300" value="100" step="10" id="gif-int"> <span id="gif-int-v">100 ms a frame</span></span></div>
+      <div class="row"><span>fit</span><span class="choices"><button class="choice" aria-pressed="true">fill</button><button class="choice" aria-pressed="false">whole picture</button></span></div>
+      <div class="row"><span>storage</span><span class="meter" id="gif-meter"></span></div>
+    </div>
+    <p><button class="btn primary" id="gif-send">send to hub</button> <span class="note" id="gif-status"></span></p>
+    <p class="note">Recorded at 320 × 170 and checked frame by frame before sending (a frozen recording is refused).</p>
+  </section>
+
+  <!-- WATCH FACE -->
+  <section data-page="face" hidden>
+    <h1>hubx <b>watch face</b> · the clock page</h1>
+    <div class="grid2">
+      <div class="screen-wrap"><canvas class="screen" id="faceprev" width="320" height="170"></canvas>
+        <div class="screen-cap"><span id="face-cap">extruded · green</span><span>preview, live</span></div></div>
+    </div>
+    <h2>digits</h2>
+    <div class="fonts" id="fonts"></div>
+    <h2>look</h2>
+    <div class="box">
+      <div class="row"><span>colour</span><span class="choices" id="face-col">
+        <button class="choice" data-c="#33ff99" aria-pressed="true">green</button>
+        <button class="choice" data-c="#ffb347">amber</button>
+        <button class="choice" data-c="#9fd8ff">ice</button>
+        <button class="choice" data-c="#ffffff">white</button>
+        <span>other <input type="color" id="face-custom" value="#33ff99"></span></span></div>
+      <div class="row"><span>hours</span><span class="choices" id="face-h"><button class="choice" data-v="24" aria-pressed="true">24 h</button><button class="choice" data-v="12">12 h</button></span></div>
+      <div class="row"><span>date</span><span class="choices" id="face-date"><button class="choice" data-v="ymd" aria-pressed="true">2026-11-29</button><button class="choice" data-v="dm">29/11</button><button class="choice" data-v="off">none</button></span></div>
+      <div class="row"><span>also show</span><span class="choices"><button class="check" data-x="wd" aria-pressed="false">weekday</button><button class="check" data-x="cpu" aria-pressed="false">cpu %</button><button class="check" data-x="mem" aria-pressed="false">memory %</button></span></div>
+      <div class="row"><span>behind it</span><span class="choices" id="face-bg"><button class="choice" data-v="black">black</button><button class="choice" data-v="gif" aria-pressed="true">the gif, dimmed</button><button class="choice" data-v="file">a picture…</button></span></div>
+      <div class="row"><span>place</span><span class="choices" id="face-place"><button class="choice" data-v="top" aria-pressed="true">top</button><button class="choice" data-v="centre">centre</button><button class="choice" data-v="left">left</button></span></div>
+    </div>
+    <p><button class="btn primary" id="face-send">send to hub</button> <span class="note" id="face-status"></span></p>
+    <p class="note">Faces are built here and sent as HM's face format; our digit styles travel inside the face, so nothing depends on HM's website.</p>
+  </section>
+
+  <!-- SETTINGS -->
+  <section data-page="settings" hidden>
+    <h1>hubx <b>settings</b></h1>
+    <div class="box">
+      <div class="row"><span>start at login</span><span><button class="check" aria-pressed="true">run in the tray when Windows starts</button></span></div>
+      <div class="row"><span>send to hub</span><span class="choices"><button class="check" aria-pressed="true">time</button><button class="check" aria-pressed="true">cpu %</button><button class="check" aria-pressed="true">memory %</button></span></div>
+      <div class="row"><span>tilt to switch</span><span><button class="check" aria-pressed="true">tilting the hub changes page</button></span></div>
+      <div class="row"><span>screen sleeps</span><span><button class="check" aria-pressed="true">with the computer</button></span></div>
+      <div class="row"><span>after an upload</span><span><button class="check" aria-pressed="true">go back to the page I was on</button></span></div>
+    </div>
+    <h2>privacy</h2>
+    <div class="box note">
+      Everything stays on this computer. HubX talks only to the hub over USB: no internet, no account, no lyrics or weather lookups, no telemetry.<br>
+      HM Monitor is not needed. <span class="warn" id="hm-warn">HM Monitor is running: quit it so the two don't both talk to the hub.</span> <button class="btn" id="hm-stop">stop it</button>
+    </div>
+    <h2>log</h2>
+    <div class="box log" id="log"></div>
+  </section>
+
+  <!-- TRAY -->
+  <section data-page="tray" hidden>
+    <h1>hubx <b>tray</b> · right-click menu (most days this is all you see)</h1>
+    <div class="tray">
+      <div class="muted dot" id="tray-conn">HM HubX · sending time</div>
+      <div class="sep"></div>
+      <div>Show ▸ watch face</div>
+      <div>Show ▸ gif</div>
+      <div>Show ▸ power</div>
+      <div class="sep"></div>
+      <div>Open HubX…</div>
+      <div>Start at login ✓</div>
+      <div class="sep"></div>
+      <div>Quit</div>
+    </div>
+    <p class="note">Quitting stops the time messages, so the hub hides its watch face after a few seconds (the same as HM Monitor).</p>
+  </section>
+</main>
+<div class="mocknote">mock · nothing is sent</div>
+
+<script>
+// ---------- navigation ----------
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+function go(name) {
+  $$("nav [data-go]").forEach((b) => b.toggleAttribute("aria-current", b.dataset.go === name) || b.removeAttribute("aria-current"));
+  $$("nav [data-go]").forEach((b) => b.dataset.go === name ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  $$("section[data-page]").forEach((s) => (s.hidden = s.dataset.page !== name));
+  location.hash = name;
+}
+$$("nav [data-go]").forEach((b) => b.addEventListener("click", () => go(b.dataset.go)));
+if (location.hash) go(location.hash.slice(1));
+
+// radio-like groups
+function group(el, fn) {
+  $$(".choice", el).forEach((c) => c.addEventListener("click", () => {
+    $$(".choice", el).forEach((o) => o.setAttribute("aria-pressed", o === c));
+    fn && fn(c);
+  }));
+}
+$$(".check").forEach((c) => c.addEventListener("click", () => { c.setAttribute("aria-pressed", c.getAttribute("aria-pressed") !== "true"); drawFace(); }));
+$$(".choices").forEach((g) => { if (!g.id) group(g); });
+
+// ---------- tiny log ----------
+const log = (m) => { const l = $("#log"); l.textContent = new Date().toTimeString().slice(0, 8) + "  " + m + "\n" + l.textContent; };
+log("connected to HM HubX (COM3 + HID), firmware 0x0109");
+log("sending time and stats every second");
+
+// ---------- 5 x 7 digits and the clock styles ----------
+const PIX = {0:["01110","10001","10001","10001","10001","10001","01110"],1:["00100","01100","00100","00100","00100","00100","01110"],2:["01110","10001","00001","00010","00100","01000","11111"],3:["11111","00010","00100","00010","00001","10001","01110"],4:["00010","00110","01010","10010","11111","00010","00010"],5:["11111","10000","11110","00001","00001","10001","01110"],6:["00110","01000","10000","11110","10001","10001","01110"],7:["11111","00001","00010","00100","01000","01000","01000"],8:["01110","10001","10001","01110","10001","10001","01110"],9:["01110","10001","10001","01111","00001","00010","01100"],":":["0","0","1","0","1","0","0"]};
+const RAMP = ".-:!+*=x#%@";
+const STYLES = {
+  extruded: { label: "extruded", cell: (ctx, ch, x, y, s, col) => { /* ## with a \\ depth */
+    const [w, h] = [s * 0.6, s * 1.0]; let cx = x;
+    for (const c of ch) { const p = PIX[c];
+      for (let d = 2; d > 0; d--) p.forEach((r, j) => [...r].forEach((b, i) => b === "1" && txt(ctx, "\\\\", cx + (i * 2 + d) * w, y + (j + d) * h, s, col, .3)));
+      p.forEach((r, j) => [...r].forEach((b, i) => b === "1" && txt(ctx, "##", cx + i * 2 * w, y + j * h, s, col, 1, true)));
+      cx += (p[0].length * 2 + 3) * w; }
+    return cx - x; } },
+  pixel: { label: "heywajih pixel", cell: (ctx, ch, x, y, s, col) => {
+    const [w, h] = [s * 0.6, s * 1.0]; let cx = x;
+    for (const c of ch) { const p = PIX[c];
+      p.forEach((r, j) => [...r].forEach((b, i) => { if (b !== "1") return; for (let a = 0; a < 3; a++) for (let q = 0; q < 2; q++) txt(ctx, RAMP[6 + ((i * 7 + j * 3 + a + q) % 5)], cx + (i * 3 + a) * w, y + (j * 2 + q) * h * .5, s * .5, col, 1, true); }));
+      cx += (p[0].length * 3 + 2) * w; }
+    return cx - x; } },
+  lcd: { label: "lcd", cell: (ctx, ch, x, y, s, col) => {
+    const SEG = {0:"abcdef",1:"bc",2:"abdeg",3:"abcdg",4:"bcfg",5:"acdfg",6:"acdefg",7:"abc",8:"abcdefg",9:"abcdfg"};
+    const w = s * 0.6, h = s * 1.0; let cx = x;
+    for (const c of ch) {
+      if (c === ":") { txt(ctx, "o", cx + w, y + 2 * h, s, col, 1, true); txt(ctx, "o", cx + w, y + 3 * h, s, col, 1, true); cx += 3 * w; continue; }
+      const g = SEG[c], on = (k, t) => g.includes(k) ? t : " ".repeat(t.length);
+      [` ${on("a", "___")} `, `${on("f", "|")}   ${on("b", "|")}`, `${on("f", "|")}${on("g", "___")}${on("b", "|")}`, `${on("e", "|")}   ${on("c", "|")}`, `${on("e", "|")}${on("d", "___")}${on("c", "|")}`]
+        .forEach((r, j) => txt(ctx, r, cx, y + j * h, s, col, 1, true));
+      cx += 6 * w; }
+    return cx - x; } },
+  hatch: { label: "hatch", cell: (ctx, ch, x, y, s, col) => {
+    const [w, h] = [s * 0.6, s * 1.0]; let cx = x;
+    for (const c of ch) { const p = PIX[c];
+      p.forEach((r, j) => [...r].forEach((b, i) => b === "1" && txt(ctx, "//", cx + (i * 2 + 6 - j) * w, y + j * h, s, col, 1, true)));
+      cx += (p[0].length * 2 + 2) * w; }
+    return cx - x + 6 * w; } },
+};
+function txt(ctx, t, x, y, s, col, a = 1, glow = false) {
+  ctx.globalAlpha = a; ctx.fillStyle = col; ctx.font = `700 ${s}px "JetBrains Mono", Consolas, monospace`;
+  ctx.shadowColor = glow ? col : "transparent"; ctx.shadowBlur = glow ? 3 : 0; ctx.textBaseline = "top"; ctx.fillText(t, x, y);
+  ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+}
+
+// ---------- fake jellies for the backgrounds ----------
+const JELLY_COLS = ["#ff78cd", "#aa82ff", "#5ae1ff", "#ffaa78", "#ffd764"];
+function jellies(ctx, t, dim = 1) {
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 320, 170);
+  ctx.font = '700 6px "JetBrains Mono", monospace'; ctx.textBaseline = "top";
+  for (let i = 0; i < 90; i++) { const x = (i * 97) % 320, y = (i * 53 + t * 8) % 170; ctx.globalAlpha = .25 * dim; ctx.fillStyle = "#96b4d2"; ctx.fillText(".", x, 170 - y); }
+  for (let k = 0; k < 5; k++) {
+    const cx = 40 + k * 62 + Math.sin(t * .3 + k) * 6, cy = 180 - ((t * 9 + k * 47) % 230), pulse = .8 + .2 * Math.sin(t * 2 + k);
+    ctx.fillStyle = JELLY_COLS[k];
+    for (let a = 0; a < 9; a++) { ctx.globalAlpha = .9 * dim; ctx.fillText("@%#*=+-:"[a % 8], cx - 18 * pulse + a * 4.2 * pulse, cy + Math.abs(a - 4) * 1.6); }
+    for (let tn = 0; tn < 5; tn++) for (let s = 0; s < 6; s++) { ctx.globalAlpha = (.55 - s * .08) * dim; ctx.fillText(":", cx - 10 + tn * 5 + Math.sin(t * 1.5 + s + tn) * 2, cy + 10 + s * 7); }
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ---------- watch face ----------
+const face = { style: "extruded", col: "#33ff99", h: "24", date: "ymd", bg: "gif", place: "top" };
+function timeText(now) { let h = now.getHours(); if (face.h === "12") h = h % 12 || 12; return String(h).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0"); }
+function drawFace(cv = $("#faceprev"), t = performance.now() / 1000) {
+  const ctx = cv.getContext("2d"), now = new Date();
+  if (face.bg === "gif") jellies(ctx, t, .45); else { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 320, 170); }
+  const style = STYLES[face.style], s = 7;
+  // measure, then draw
+  const probe = document.createElement("canvas").getContext("2d"); const w = style.cell(probe, timeText(now), 0, 0, s, face.col);
+  const x = face.place === "left" ? 14 : (320 - w) / 2, y = face.place === "centre" ? 40 : 18;
+  style.cell(ctx, timeText(now), x, y, s, face.col);
+  let dy = y + 9 * s + 10;
+  const extras = [];
+  if (face.date !== "off") extras.push(face.date === "ymd" ? now.toISOString().slice(0, 10) : `${now.getDate()}/${now.getMonth() + 1}`);
+  if ($('[data-x="wd"]').getAttribute("aria-pressed") === "true") extras.push(now.toLocaleDateString("en", { weekday: "short" }).toLowerCase());
+  if ($('[data-x="cpu"]').getAttribute("aria-pressed") === "true") extras.push("cpu 12%");
+  if ($('[data-x="mem"]').getAttribute("aria-pressed") === "true") extras.push("mem 41%");
+  if (extras.length) { ctx.font = '400 11px "JetBrains Mono", monospace'; const line = extras.join("  ·  "), lw = ctx.measureText(line).width;
+    txt(ctx, line, face.place === "left" ? 16 : (320 - lw) / 2, Math.min(dy, 150), 11, mix(face.col), .9); }
+  $("#face-cap").textContent = `${STYLES[face.style].label} · ${face.col}`;
+}
+function mix(hex) { const n = parseInt(hex.slice(1), 16); const f = (v) => Math.round(v * .55 + 20); return `rgb(${f(n >> 16 & 255)},${f(n >> 8 & 255)},${f(n & 255)})`; }
+
+// font tiles
+for (const [k, st] of Object.entries(STYLES)) {
+  const b = document.createElement("button"); b.className = "font"; b.setAttribute("aria-pressed", k === face.style);
+  const c = document.createElement("canvas"); c.width = 220; c.height = 60; b.append(c, st.label);
+  const ctx = c.getContext("2d"); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 220, 60);
+  const probe = document.createElement("canvas").getContext("2d"); const w = st.cell(probe, "12:34", 0, 0, 4, "#33ff99");
+  st.cell(ctx, "12:34", (220 - w) / 2, 6, 4, "#33ff99");
+  b.addEventListener("click", () => { face.style = k; $$("#fonts .font").forEach((o) => o.setAttribute("aria-pressed", o === b)); drawFace(); });
+  $("#fonts").append(b);
+}
+group($("#face-col"), (c) => { face.col = c.dataset.c; $("#face-custom").value = c.dataset.c; drawFace(); });
+$("#face-custom").addEventListener("input", (e) => { face.col = e.target.value; $$("#face-col .choice").forEach((o) => o.setAttribute("aria-pressed", false)); drawFace(); });
+group($("#face-h"), (c) => { face.h = c.dataset.v; drawFace(); });
+group($("#face-date"), (c) => { face.date = c.dataset.v; drawFace(); });
+group($("#face-bg"), (c) => { face.bg = c.dataset.v === "file" ? "black" : c.dataset.v; drawFace(); });
+group($("#face-place"), (c) => { face.place = c.dataset.v; drawFace(); });
+
+// ---------- gif page ----------
+const WALLS = [["jellies", "  .-~~-.\n (  @@  )\n  ;:;:;;\n  : ; : "], ["big jellyfish", "  .--===--.\n (   ##    )\n   |||||\n   ; : ;"], ["black hole", "   .  *  .\n  -=(@@)=-\n   '  .  '"], ["star trails", "  ' . ` .\n . (  *  )\n  ` . ' "]];
+WALLS.forEach(([n, art], i) => { const b = document.createElement("button"); b.className = "wp"; b.setAttribute("aria-pressed", i === 0); b.innerHTML = `<div></div>${n}`; b.firstChild.textContent = art; b.firstChild.style.color = JELLY_COLS[i];
+  b.addEventListener("click", () => { $$("#gif-ag .wp").forEach((o) => o.setAttribute("aria-pressed", o === b)); $("#gif-cap").textContent = `${n} · ${$("#gif-frames").value} frames · ${$("#gif-int").value} ms`; });
+  $("#gif-ag").append(b); });
+group($("#gif-src"), (c) => { $("#gif-file").hidden = c.dataset.v !== "file"; $("#gif-ag").hidden = c.dataset.v !== "afterglow"; });
+function meter() { const f = +$("#gif-frames").value, n = Math.round(f / 100 * 30), pct = f;
+  $("#gif-meter").textContent = `[${"#".repeat(n)}${".".repeat(30 - n)}] ${pct}% of the hub's space`;
+  $("#gif-frames-v").textContent = f; $("#gif-int-v").textContent = $("#gif-int").value + " ms a frame"; }
+["#gif-frames", "#gif-int"].forEach((s) => $(s).addEventListener("input", meter)); meter();
+
+function fakeSend(btn, status, what, page) {
+  btn.disabled = true; let p = 0;
+  const tick = setInterval(() => { p += 7; const n = Math.min(30, Math.round(p / 100 * 30));
+    $(status).textContent = `[${"#".repeat(n)}${".".repeat(30 - n)}] ${Math.min(100, p)}%`;
+    if (p >= 100) { clearInterval(tick); btn.disabled = false; $(status).textContent = `sent · hub is showing the ${what}`; log(`sent ${what}; showing it`); setPage(page); } }, 120);
+}
+$("#gif-send").addEventListener("click", (e) => fakeSend(e.target, "#gif-status", "gif", "4"));
+$("#face-send").addEventListener("click", (e) => fakeSend(e.target, "#face-status", "watch face", "3"));
+
+// ---------- screen page ----------
+let livePage = "3";
+function setPage(p) { livePage = p; $$("#pages .page").forEach((b) => b.setAttribute("aria-pressed", b.dataset.p === p)); $("#live-cap").textContent = $(`#pages [data-p="${p}"] b`).textContent; }
+$$("#pages .page").forEach((b) => b.addEventListener("click", () => { if (!b.disabled) { setPage(b.dataset.p); log(`switched the hub to ${b.querySelector("b").textContent}`); } }));
+$("#bright").addEventListener("input", (e) => ($("#bright-v").textContent = e.target.value + "%"));
+function drawLive(t) {
+  const cv = $("#live"), ctx = cv.getContext("2d");
+  if (livePage === "3") return drawFace(cv, t);
+  if (livePage === "4") return jellies(ctx, t, 1);
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 320, 170);
+  const label = { 2: "ports · 5.1 V · 0.42 A", 5: "spectrum", 6: "ask a question", 7: "now playing" }[livePage];
+  txt(ctx, label, 20, 75, 14, "#4d8f6e");
+}
+
+// ---------- settings ----------
+$("#hm-stop").addEventListener("click", () => { $("#hm-warn").textContent = "HM Monitor stopped."; $("#hm-stop").hidden = true; log("stopped HM Monitor"); });
+
+// ---------- clock ticks ----------
+function frame(ms) {
+  const t = ms / 1000;
+  if (!$("section[data-page=screen]").hidden) drawLive(t);
+  if (!$("section[data-page=face]").hidden) drawFace($("#faceprev"), t);
+  if (!$("section[data-page=gif]").hidden) jellies($("#gifprev").getContext("2d"), t, 1);
+  const now = new Date();
+  $("#dev-time").textContent = `sent every second · ${now.toTimeString().slice(0, 8)} · cpu 12% · mem 41%`;
+  requestAnimationFrame(frame);
+}
+document.fonts.ready.then(() => requestAnimationFrame(frame));
+</script>
+</body>
+</html>

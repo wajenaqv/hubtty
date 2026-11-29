@@ -1,0 +1,26 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "hubtty",
+  "version": "0.1.0",
+  "identifier": "com.wajenaqv.hubtty",
+  "build": {
+    "beforeDevCommand": "bun run dev",
+    "devUrl": "http://localhost:5310",
+    "beforeBuildCommand": "bun run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Mohammad Wajih",
+    "copyright": "© 2026 Mohammad Wajih. MIT License.",
+    "category": "Utility",
+    "shortDescription": "A local controller for the HM Lab HubX's screen",
+    "windows": { "nsis": { "installMode": "currentUser" } },
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"]
+  }
+}

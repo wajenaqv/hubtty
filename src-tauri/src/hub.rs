@@ -1,0 +1,448 @@
+// The serial side of the hub: finding it, keeping the port open, switching
+// pages, and the GIF and watch face uploads (docs/protocol.md).
+//
+// One background thread owns the reading half of the port. Everything else
+// writes through `send`, and code that needs an answer (the watch face
+// upload) registers a waiter for a command and receives copies of the frames
+// the hub sends back with it.
+
+use crate::protocol::*;
+use serde::Serialize;
+use std::collections::VecDeque;
+use std::io::{Read, Write};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const VID: u16 = 0xC019;
+const PID: u16 = 0xB300;
+
+/// What the hub said about itself in reply to hello.
+#[derive(Clone, Serialize)]
+pub struct Info {
+    pub hw_id: u32,
+    pub firmware: u32,
+    pub flash_mb: u32,
+    pub max_gif_frames: u16,
+}
+
+/// Progress of an upload, for the window.
+#[derive(Clone, Serialize, Default)]
+pub struct Progress {
+    pub what: String,
+    pub done: u32,
+    pub total: u32,
+    /// "sending", "done" or "failed: …"
+    pub state: String,
+}
+
+/// A GIF the hub is pulling from us, piece by piece.
+struct GifJob {
+    data: Vec<u8>,
+    session: u32,
+    last_activity: Instant,
+    last_keepalive: Instant,
+}
+
+#[derive(Default)]
+struct State {
+    port_name: Option<String>,
+    info: Option<Info>,
+    page: Option<u8>,
+    available_pages: u16,
+    gif: Option<GifJob>,
+    progress: Option<Progress>,
+    log: VecDeque<String>,
+    waiters: Vec<(u8, Sender<[u8; PAYLOAD_LEN]>)>,
+}
+
+/// Shared between the serial thread and the app's commands.
+#[derive(Clone)]
+pub struct Hub {
+    state: Arc<Mutex<State>>,
+    writer: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
+}
+
+/// A snapshot for the window.
+#[derive(Serialize)]
+pub struct HubState {
+    pub connected: bool,
+    pub port: Option<String>,
+    pub info: Option<Info>,
+    pub page: Option<u8>,
+    pub available_pages: u16,
+    pub progress: Option<Progress>,
+    pub log: Vec<String>,
+}
+
+impl Hub {
+    pub fn start() -> Hub {
+        let hub = Hub { state: Arc::default(), writer: Arc::default() };
+        let h = hub.clone();
+        thread::spawn(move || h.serial_loop());
+        hub
+    }
+
+    pub fn snapshot(&self) -> HubState {
+        let s = self.state.lock().unwrap();
+        HubState {
+            connected: s.port_name.is_some(),
+            port: s.port_name.clone(),
+            info: s.info.clone(),
+            page: s.page,
+            available_pages: s.available_pages,
+            progress: s.progress.clone(),
+            log: s.log.iter().rev().cloned().collect(),
+        }
+    }
+
+    pub fn log(&self, line: impl Into<String>) {
+        let line = format!("{}  {}", chrono::Local::now().format("%H:%M:%S"), line.into());
+        let mut s = self.state.lock().unwrap();
+        s.log.push_back(line);
+        while s.log.len() > 200 {
+            s.log.pop_front();
+        }
+    }
+
+    /// Writes one frame. False when no hub is connected or the write failed.
+    pub fn send(&self, cmd: u8, payload: &[u8]) -> bool {
+        let mut w = self.writer.lock().unwrap();
+        match w.as_mut() {
+            Some(port) => port.write_all(&frame(cmd, payload)).is_ok(),
+            None => false,
+        }
+    }
+
+    pub fn switch_page(&self, page: u8) -> Result<(), String> {
+        if self.send(CMD_PAGE, &[page]) {
+            self.log(format!("show {}", page_name(page)));
+            Ok(())
+        } else {
+            Err("The hub isn't connected.".into())
+        }
+    }
+
+    // ---------- the serial thread ----------
+
+    fn serial_loop(&self) {
+        loop {
+            match find_port() {
+                Some(name) => {
+                    if let Err(e) = self.run_port(&name) {
+                        self.log(format!("lost the hub: {e}"));
+                    }
+                    self.disconnected();
+                }
+                None => {}
+            }
+            thread::sleep(Duration::from_secs(2));
+        }
+    }
+
+    fn run_port(&self, name: &str) -> Result<(), String> {
+        let mut port = serialport::new(name, 115_200)
+            .timeout(Duration::from_millis(100))
+            .open()
+            .map_err(|e| format!("can't open {name}: {e}"))?;
+        // DTR on: the hub's USB serial only talks once a program has the port open
+        let _ = port.write_data_terminal_ready(true);
+        let writer = port.try_clone().map_err(|e| e.to_string())?;
+        *self.writer.lock().unwrap() = Some(writer);
+        self.state.lock().unwrap().port_name = Some(name.to_string());
+        self.log(format!("connected on {name}"));
+        self.send(CMD_HELLO, &[]);
+
+        let mut reader = FrameReader::default();
+        let mut buf = [0u8; 4096];
+        let mut last_hello = Instant::now();
+        loop {
+            match port.read(&mut buf) {
+                Ok(0) => {}
+                Ok(n) => {
+                    for f in reader.push(&buf[..n]) {
+                        self.handle(f);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(e) => return Err(e.to_string()),
+            }
+            // no reply to hello yet: ask again now and then
+            if self.state.lock().unwrap().info.is_none() && last_hello.elapsed() > Duration::from_secs(3) {
+                self.send(CMD_HELLO, &[]);
+                last_hello = Instant::now();
+            }
+            self.gif_tick();
+        }
+    }
+
+    fn disconnected(&self) {
+        *self.writer.lock().unwrap() = None;
+        let mut s = self.state.lock().unwrap();
+        s.port_name = None;
+        s.info = None;
+        s.page = None;
+        s.gif = None;
+        if let Some(p) = s.progress.as_mut() {
+            if p.state == "sending" {
+                p.state = "failed: the hub was disconnected".into();
+            }
+        }
+        s.waiters.clear();
+    }
+
+    fn handle(&self, f: Frame) {
+        let p = &f.payload;
+        match f.cmd {
+            CMD_HELLO => {
+                let info = Info {
+                    hw_id: u32_at(p, 0),
+                    firmware: u32_at(p, 4),
+                    flash_mb: u32_at(p, 8) / (1024 * 1024),
+                    max_gif_frames: u16_at(p, 13),
+                };
+                self.log(format!("HM HubX, firmware 0x{:X}, {} MB, up to {} GIF frames", info.firmware, info.flash_mb, info.max_gif_frames));
+                self.state.lock().unwrap().info = Some(info);
+                // ask which page is showing
+                self.send(CMD_PAGE, &[0]);
+            }
+            CMD_PAGE => {
+                let mut s = self.state.lock().unwrap();
+                s.page = Some(p[0]);
+                s.available_pages = u16_at(p, 1);
+            }
+            CMD_GIF_DATA => self.gif_data_request(u32_at(p, 0) as usize, u16_at(p, 4) as usize),
+            CMD_GIF_STATUS => self.gif_status(p[0], u32_at(p, 1), u32_at(p, 5), u32_at(p, 9)),
+            _ => {}
+        }
+        // hand a copy to anyone waiting for this command
+        let mut s = self.state.lock().unwrap();
+        s.waiters.retain(|(cmd, tx)| *cmd != f.cmd || tx.send(f.payload).is_ok());
+    }
+
+    // ---------- GIF upload ----------
+
+    /// `data` is raw RGB565 frames, 320 x 170 each (docs/protocol.md).
+    pub fn send_gif(&self, data: Vec<u8>, frames: u16, interval_ms: u16) -> Result<(), String> {
+        let frame_bytes = 320 * 170 * 2;
+        if data.is_empty() || data.len() != frames as usize * frame_bytes {
+            return Err(format!("expected {frames} frames of {frame_bytes} bytes"));
+        }
+        let max = {
+            let s = self.state.lock().unwrap();
+            if s.port_name.is_none() {
+                return Err("The hub isn't connected.".into());
+            }
+            if s.gif.is_some() {
+                return Err("A GIF is already being sent.".into());
+            }
+            s.info.as_ref().map(|i| i.max_gif_frames).unwrap_or(0)
+        };
+        if max > 0 && frames > max {
+            return Err(format!("The hub holds at most {max} frames."));
+        }
+        let session = new_token();
+        let total = data.len() as u32;
+        {
+            let mut s = self.state.lock().unwrap();
+            s.gif = Some(GifJob { data, session, last_activity: Instant::now(), last_keepalive: Instant::now() });
+            s.progress = Some(Progress { what: "gif".into(), done: 0, total, state: "sending".into() });
+        }
+        let mut start = Vec::with_capacity(12);
+        start.extend_from_slice(&frames.to_le_bytes());
+        start.extend_from_slice(&interval_ms.to_le_bytes());
+        start.extend_from_slice(&total.to_le_bytes());
+        start.extend_from_slice(&session.to_le_bytes());
+        self.send(CMD_GIF_START, &start);
+        self.log(format!("sending a GIF: {frames} frames, {interval_ms} ms, {} KB", total / 1024));
+        Ok(())
+    }
+
+    fn gif_data_request(&self, addr: usize, len: usize) {
+        let reply = {
+            let mut s = self.state.lock().unwrap();
+            let Some(job) = s.gif.as_mut() else { return };
+            if len == 0 || len > PAYLOAD_LEN - 6 || addr + len > job.data.len() {
+                return;
+            }
+            job.last_activity = Instant::now();
+            let mut r = Vec::with_capacity(6 + len);
+            r.extend_from_slice(&(addr as u32).to_le_bytes());
+            r.extend_from_slice(&(len as u16).to_le_bytes());
+            r.extend_from_slice(&job.data[addr..addr + len]);
+            if let Some(p) = s.progress.as_mut() {
+                p.done = p.done.max((addr + len) as u32);
+            }
+            r
+        };
+        self.send(CMD_GIF_DATA, &reply);
+    }
+
+    fn gif_status(&self, state: u8, received: u32, total: u32, session: u32) {
+        let finished = {
+            let mut s = self.state.lock().unwrap();
+            let Some(job) = s.gif.as_ref() else { return };
+            if job.session != session || total != job.data.len() as u32 {
+                return;
+            }
+            if state == 2 && received == total {
+                s.gif = None;
+                if let Some(p) = s.progress.as_mut() {
+                    p.done = total;
+                    p.state = "done".into();
+                }
+                true
+            } else {
+                false
+            }
+        };
+        if finished {
+            self.send(CMD_GIF_DONE, &[]);
+            self.log("GIF sent");
+            let _ = self.switch_page(PAGE_GIF);
+        }
+    }
+
+    /// Keep-alives every 5 s while a GIF is going; give up after 130 s without progress.
+    fn gif_tick(&self) {
+        let mut keepalive = None;
+        let mut gave_up = None;
+        {
+            let mut s = self.state.lock().unwrap();
+            let Some(job) = s.gif.as_mut() else { return };
+            if job.last_activity.elapsed() > Duration::from_secs(130) {
+                gave_up = Some(job.session);
+            } else if job.last_keepalive.elapsed() > Duration::from_secs(5) {
+                job.last_keepalive = Instant::now();
+                keepalive = Some(job.session);
+            }
+            if gave_up.is_some() {
+                s.gif = None;
+                if let Some(p) = s.progress.as_mut() {
+                    p.state = "failed: the hub stopped asking for data".into();
+                }
+            }
+        }
+        if let Some(session) = keepalive {
+            self.send(CMD_GIF_STATUS, &session.to_le_bytes());
+        }
+        if let Some(session) = gave_up {
+            self.send(CMD_GIF_CANCEL, &session.to_le_bytes());
+            self.log("GIF upload gave up");
+        }
+    }
+
+    // ---------- watch face upload ----------
+
+    /// Sends `cmd` and waits for a reply to it that `accept` likes, trying up
+    /// to 4 times, 1.8 s apart (as the vendor tool does).
+    fn request(&self, cmd: u8, payload: &[u8], accept: impl Fn(&[u8; PAYLOAD_LEN]) -> bool) -> Result<[u8; PAYLOAD_LEN], String> {
+        let (tx, rx): (Sender<[u8; PAYLOAD_LEN]>, Receiver<[u8; PAYLOAD_LEN]>) = channel();
+        self.state.lock().unwrap().waiters.push((cmd, tx));
+        for _ in 0..4 {
+            if !self.send(cmd, payload) {
+                return Err("The hub isn't connected.".into());
+            }
+            let deadline = Instant::now() + Duration::from_millis(1800);
+            loop {
+                let left = deadline.saturating_duration_since(Instant::now());
+                match rx.recv_timeout(left) {
+                    Ok(reply) if accept(&reply) => return Ok(reply),
+                    Ok(_) => continue,
+                    Err(RecvTimeoutError::Timeout) => break,
+                    Err(RecvTimeoutError::Disconnected) => return Err("The hub was disconnected.".into()),
+                }
+            }
+        }
+        Err(format!("The hub didn't answer command {cmd}."))
+    }
+
+    /// Uploads an `HMFACE1` file (built by the window) and shows it.
+    pub fn send_face(&self, face: Vec<u8>) -> Result<(), String> {
+        if face.len() < 64 || &face[..7] != b"HMFACE1" {
+            return Err("not a watch face file".into());
+        }
+        let total = face.len() as u32;
+        self.set_progress("face", 0, total, "sending");
+        let result = self.send_face_inner(&face, total);
+        match &result {
+            Ok(()) => {
+                self.set_progress("face", total, total, "done");
+                self.log("watch face sent");
+                let _ = self.switch_page(PAGE_FACE);
+            }
+            Err(e) => {
+                self.set_progress("face", 0, total, &format!("failed: {e}"));
+                self.log(format!("watch face failed: {e}"));
+            }
+        }
+        result
+    }
+
+    fn send_face_inner(&self, face: &[u8], total: u32) -> Result<(), String> {
+        let cap = self.request(CMD_FACE_QUERY, &[], |_| true)?;
+        if cap[0] != 1 || u32_at(&cap, 2) < total {
+            return Err("this firmware can't take a face this size".into());
+        }
+        let token = new_token();
+        // the hub's replies: [status, ?, token u32, offset u32]; status 3 = error
+        let reply_for = |status: u8, offset: u32| {
+            move |r: &[u8; PAYLOAD_LEN]| u32_at(r, 2) == token && (r[0] == 3 || (r[0] == status && u32_at(r, 6) == offset))
+        };
+        let check = |r: [u8; PAYLOAD_LEN]| if r[0] == 3 { Err(format!("the hub refused it (code {})", r[1])) } else { Ok(()) };
+
+        let mut begin = Vec::with_capacity(12);
+        begin.extend_from_slice(&total.to_le_bytes());
+        begin.extend_from_slice(&crc32(face).to_le_bytes());
+        begin.extend_from_slice(&token.to_le_bytes());
+        check(self.request(CMD_FACE_BEGIN, &begin, reply_for(1, 0))?)?;
+
+        let mut offset = 0usize;
+        while offset < face.len() {
+            let n = (face.len() - offset).min(240);
+            let mut chunk = Vec::with_capacity(10 + n);
+            chunk.extend_from_slice(&token.to_le_bytes());
+            chunk.extend_from_slice(&(offset as u32).to_le_bytes());
+            chunk.extend_from_slice(&(n as u16).to_le_bytes());
+            chunk.extend_from_slice(&face[offset..offset + n]);
+            check(self.request(CMD_FACE_CHUNK, &chunk, reply_for(1, (offset + n) as u32))?)?;
+            offset += n;
+            self.set_progress("face", offset as u32, total, "sending");
+        }
+        check(self.request(CMD_FACE_FINISH, &token.to_le_bytes(), reply_for(2, total))?)
+            .inspect_err(|_| {
+                self.send(CMD_FACE_CANCEL, &token.to_le_bytes());
+            })
+    }
+
+    fn set_progress(&self, what: &str, done: u32, total: u32, state: &str) {
+        self.state.lock().unwrap().progress = Some(Progress { what: what.into(), done, total, state: state.into() });
+    }
+}
+
+/// The hub's serial port, found by its USB IDs.
+fn find_port() -> Option<String> {
+    serialport::available_ports().ok()?.into_iter().find_map(|p| match p.port_type {
+        serialport::SerialPortType::UsbPort(u) if u.vid == VID && u.pid == PID => Some(p.port_name),
+        _ => None,
+    })
+}
+
+/// A non-zero number that differs between uploads.
+fn new_token() -> u32 {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(1);
+    ((nanos as u32) ^ ((nanos >> 32) as u32)).max(1)
+}
+
+pub fn page_name(page: u8) -> &'static str {
+    match page {
+        PAGE_POWER => "power",
+        PAGE_FACE => "watch face",
+        PAGE_GIF => "gif",
+        PAGE_SPECTRUM => "spectrum",
+        PAGE_ANSWERS => "answers",
+        PAGE_PLAYER => "player",
+        _ => "page",
+    }
+}

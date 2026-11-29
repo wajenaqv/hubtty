@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>hubtty</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script type="module" src="/src/main.js"></script>
+</head>
+<body>
+<nav aria-label="Pages">
+  <div class="logo">&gt; hubtty<span class="cursor">_</span></div>
+  <button data-go="screen" aria-current="page">screen</button>
+  <button data-go="gif">gif</button>
+  <button data-go="face">watch face</button>
+  <button data-go="settings">settings</button>
+  <div class="navstatus">
+    <div class="dot off" id="nav-conn">looking for the hub…</div>
+    <div class="dot off" id="nav-time">not sending time</div>
+  </div>
+</nav>
+
+<main>
+  <!-- SCREEN -->
+  <section data-page="screen">
+    <h1>hubtty <b>screen</b> · what the hub shows</h1>
+    <h2>show</h2>
+    <div class="pages" id="pages">
+      <button class="page" data-p="3"><b>watch face</b>your clock</button>
+      <button class="page" data-p="4"><b>gif</b>your animation</button>
+      <button class="page" data-p="2"><b>power</b>the hub's ports</button>
+      <button class="page" data-p="7"><b>player</b>needs now-playing ¹</button>
+      <button class="page" data-p="5"><b>spectrum</b>needs audio levels ¹</button>
+      <button class="page" data-p="6"><b>answers</b>book of answers</button>
+    </div>
+    <p class="note">¹ Player and spectrum need messages hubtty doesn't send yet. Pages the hub says aren't available are dimmed.</p>
+    <h2>device</h2>
+    <div class="box">
+      <div class="row"><span>connected</span><span class="dot off" id="dev-conn">no</span></div>
+      <div class="row"><span>firmware</span><span id="dev-fw">–</span></div>
+      <div class="row"><span>time and stats</span><span class="dot off" id="dev-time">–</span></div>
+    </div>
+    <p class="warn" id="hm-warn-screen" hidden>HM Monitor is running too, so two programs talk to the hub. <button class="btn" data-stop-hm>stop HM Monitor</button></p>
+  </section>
+
+  <!-- GIF -->
+  <section data-page="gif" hidden>
+    <h1>hubtty <b>gif</b> · the hub's full-screen animation</h1>
+    <div class="screen-wrap"><canvas class="screen" id="gifprev" width="320" height="170"></canvas>
+      <div class="screen-cap"><span id="gif-cap">nothing picked yet</span><span>preview</span></div></div>
+    <h2>from</h2>
+    <div class="box">
+      <div class="row"><span>file</span><span><button class="btn" id="gif-pick">choose…</button> <button class="btn" id="gif-sample">sample: jellies</button> <span class="note">or drop one on this window (gif, png, jpg, webp)</span></span></div>
+      <input type="file" id="gif-file" accept="image/gif,image/png,image/jpeg,image/webp" hidden>
+    </div>
+    <h2>shape</h2>
+    <div class="box">
+      <div class="row"><span>frames</span><span><input type="range" min="1" max="100" value="100" id="gif-frames"> <span id="gif-frames-v">–</span></span></div>
+      <div class="row"><span>speed</span><span><input type="range" min="40" max="500" value="100" step="10" id="gif-int"> <span id="gif-int-v">100 ms a frame</span></span></div>
+      <div class="row"><span>fit</span><span class="choices" id="gif-fit"><button class="choice" data-v="fill" aria-pressed="true">fill</button><button class="choice" data-v="whole">whole picture</button></span></div>
+      <div class="row"><span>storage</span><span class="meter" id="gif-meter"></span></div>
+    </div>
+    <p><button class="btn primary" id="gif-send">send to hub</button> <span class="note" id="gif-status"></span></p>
+  </section>
+
+  <!-- WATCH FACE -->
+  <section data-page="face" hidden>
+    <h1>hubtty <b>watch face</b> · the clock page</h1>
+    <div class="screen-wrap"><canvas class="screen" id="faceprev" width="320" height="170"></canvas>
+      <div class="screen-cap"><span id="face-cap"></span><span id="face-size">preview</span></div></div>
+    <h2>digits</h2>
+    <div class="fonts" id="fonts"></div>
+    <h2>look</h2>
+    <div class="box">
+      <div class="row"><span>colour</span><span class="choices" id="face-col">
+        <button class="choice" data-c="#33ff99">green</button>
+        <button class="choice" data-c="#ffb347">amber</button>
+        <button class="choice" data-c="#9fd8ff">ice</button>
+        <button class="choice" data-c="#ff78cd">pink</button>
+        <button class="choice" data-c="#ffffff">white</button>
+        <span>other <input type="color" id="face-custom"></span></span></div>
+      <div class="row"><span>hours</span><span class="choices" id="face-hours"><button class="choice" data-v="24">24 h</button><button class="choice" data-v="12">12 h</button></span></div>
+      <div class="row"><span>date</span><span class="choices" id="face-date"><button class="choice" data-v="ymd">2026-11-29</button><button class="choice" data-v="dmy">29-11-2026</button><button class="choice" data-v="off">none</button></span></div>
+      <div class="row"><span>also show</span><span class="choices"><button class="check" data-x="weekday">weekday</button><button class="check" data-x="cpu">cpu %</button><button class="check" data-x="memory">memory %</button></span></div>
+      <div class="row"><span>behind it</span><span class="choices" id="face-behind"><button class="choice" data-v="black">black</button><button class="choice" data-v="still">the gif, dimmed, still</button><button class="choice" data-v="loop">the gif, dimmed, moving</button></span></div>
+      <div class="row"><span>place</span><span class="choices" id="face-place"><button class="choice" data-v="top">top</button><button class="choice" data-v="centre">centre</button><button class="choice" data-v="left">left</button></span></div>
+    </div>
+    <p><button class="btn primary" id="face-send">send to hub</button> <span class="note" id="face-status"></span></p>
+    <p class="note">The background comes from the picture on the gif page. Faces are built here, digits and all, so nothing depends on HM's website.</p>
+  </section>
+
+  <!-- SETTINGS -->
+  <section data-page="settings" hidden>
+    <h1>hubtty <b>settings</b></h1>
+    <div class="box">
+      <div class="row"><span>start at login</span><span><button class="check" id="set-autostart">run in the tray when Windows starts</button></span></div>
+      <div class="row"><span>send to hub</span><span class="choices"><button class="check" data-opt="sending">time</button><button class="check" data-opt="cpu">cpu %</button><button class="check" data-opt="memory">memory %</button></span></div>
+    </div>
+    <p class="note">Without the time the hub hides its watch face after a few seconds.</p>
+    <h2>privacy</h2>
+    <div class="box note">
+      Everything stays on this computer. hubtty talks only to the hub, over USB: no internet, no account, no telemetry.<br>
+      HM Monitor isn't needed. <span id="hm-state"></span> <button class="btn" data-stop-hm hidden>stop it</button>
+    </div>
+    <h2>log</h2>
+    <div class="box log" id="log"></div>
+  </section>
+</main>
+</body>
+</html>

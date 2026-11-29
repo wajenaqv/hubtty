@@ -1,0 +1,361 @@
+// Watch faces: the digit styles (drawn as text characters, AfterGlow's
+// terminal look) and the HMFACE1 file the hub takes (docs/protocol.md).
+
+// ---------- 5 x 7 pixel letters ----------
+const PIX = {
+  0: ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+  1: ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
+  2: ["01110", "10001", "00001", "00010", "00100", "01000", "11111"],
+  3: ["11111", "00010", "00100", "00010", "00001", "10001", "01110"],
+  4: ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
+  5: ["11111", "10000", "11110", "00001", "00001", "10001", "01110"],
+  6: ["00110", "01000", "10000", "11110", "10001", "10001", "01110"],
+  7: ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
+  8: ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
+  9: ["01110", "10001", "10001", "01111", "00001", "00010", "01100"],
+  ":": ["0", "0", "1", "0", "1", "0", "0"],
+  "-": ["000", "000", "000", "111", "000", "000", "000"],
+  " ": ["00", "00", "00", "00", "00", "00", "00"],
+  A: ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+  P: ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+  M: ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
+};
+
+/** The clock's characters (what the hub may ask for: HH:mm, hh:mm AM). */
+export const CLOCK_CHARS = "0123456789:- APM";
+const FONT = (px, weight = 700) => `${weight} ${px}px "JetBrains Mono", Consolas, monospace`;
+
+function canvas(w, h) {
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.ceil(w));
+  c.height = Math.max(1, Math.ceil(h));
+  return c;
+}
+
+/** Character width of the mono font at px. */
+function charWidth(px) {
+  const c = canvas(1, 1).getContext("2d");
+  c.font = FONT(px);
+  return c.measureText("#").width;
+}
+
+/** Each style draws one character into a canvas, white on clear; alpha
+ * carries brightness. `px` is the size of the small characters it's made of. */
+export const STYLES = {
+  extruded: {
+    label: "extruded",
+    draw(ch, px) {
+      const p = PIX[ch], cw = charWidth(px), cols = p[0].length * 2 + 3;
+      const c = canvas(cols * cw, 9 * px), g = c.getContext("2d");
+      g.font = FONT(px);
+      g.textBaseline = "top";
+      g.fillStyle = "#fff";
+      g.globalAlpha = 0.32;
+      for (let d = 2; d > 0; d--) p.forEach((r, y) => [...r].forEach((b, x) => b === "1" && g.fillText("\\\\", (x * 2 + d) * cw, (y + d) * px)));
+      g.globalAlpha = 1;
+      g.shadowColor = "rgba(255,255,255,.55)";
+      g.shadowBlur = px * 0.35;
+      p.forEach((r, y) => [...r].forEach((b, x) => b === "1" && g.fillText("##", x * 2 * cw, y * px)));
+      return c;
+    },
+  },
+  pixel: {
+    label: "pixel",
+    draw(ch, px) {
+      // heywajih's clock: each font pixel 3 characters wide, 2 rows tall, from the logo ramp
+      const RAMP = "x#%@";
+      const p = PIX[ch], cw = charWidth(px), rh = px * 0.62;
+      const c = canvas((p[0].length * 3 + 2) * cw, 7 * 2 * rh), g = c.getContext("2d");
+      g.font = FONT(px);
+      g.textBaseline = "top";
+      g.fillStyle = "#fff";
+      g.shadowColor = "rgba(255,255,255,.5)";
+      g.shadowBlur = px * 0.3;
+      p.forEach((r, y) => [...r].forEach((b, x) => {
+        if (b !== "1") return;
+        for (let a = 0; a < 3; a++) for (let q = 0; q < 2; q++) g.fillText(RAMP[(x * 7 + y * 3 + a * 5 + q) % RAMP.length], (x * 3 + a) * cw, (y * 2 + q) * rh);
+      }));
+      return c;
+    },
+  },
+  lcd: {
+    label: "lcd",
+    draw(ch, px) {
+      const SEG = { 0: "abcdef", 1: "bc", 2: "abdeg", 3: "abcdg", 4: "bcfg", 5: "acdfg", 6: "acdefg", 7: "abc", 8: "abcdefg", 9: "abcdfg", "-": "g" };
+      const cw = charWidth(px), g0 = canvas(6 * cw, 5 * px), g = g0.getContext("2d");
+      g.font = FONT(px);
+      g.textBaseline = "top";
+      g.fillStyle = "#fff";
+      g.shadowColor = "rgba(255,255,255,.5)";
+      g.shadowBlur = px * 0.3;
+      if (ch === ":") {
+        const c = canvas(3 * cw, 5 * px), h = c.getContext("2d");
+        Object.assign(h, { font: FONT(px), textBaseline: "top", fillStyle: "#fff" });
+        h.fillText("o", cw, 1.6 * px);
+        h.fillText("o", cw, 2.9 * px);
+        return c;
+      }
+      const s = SEG[ch];
+      if (!s) {
+        g.fillText(ch === " " ? "" : ch, cw, 2 * px);
+        return g0;
+      }
+      const on = (k, t) => (s.includes(k) ? t : " ".repeat(t.length));
+      [` ${on("a", "___")} `, `${on("f", "|")}   ${on("b", "|")}`, `${on("f", "|")}${on("g", "___")}${on("b", "|")}`, `${on("e", "|")}   ${on("c", "|")}`, `${on("e", "|")}${on("d", "___")}${on("c", "|")}`].forEach((r, y) => g.fillText(r, 0, y * px));
+      return g0;
+    },
+  },
+  hatch: {
+    label: "hatch",
+    draw(ch, px) {
+      const p = PIX[ch], cw = charWidth(px);
+      const c = canvas((p[0].length * 2 + 8) * cw, 7 * px), g = c.getContext("2d");
+      g.font = FONT(px);
+      g.textBaseline = "top";
+      g.fillStyle = "#fff";
+      g.shadowColor = "rgba(255,255,255,.5)";
+      g.shadowBlur = px * 0.3;
+      p.forEach((r, y) => [...r].forEach((b, x) => b === "1" && g.fillText("//", (x * 2 + 6 - y) * cw, y * px)));
+      return c;
+    },
+  },
+};
+
+/** Plain text in the mono font, for the date and the small extras. */
+function textGlyph(text, px) {
+  const cw = charWidth(px);
+  const c = canvas(Math.max(1, text.length) * cw + 2, px * 1.3), g = c.getContext("2d");
+  g.font = FONT(px, 500);
+  g.textBaseline = "top";
+  g.fillStyle = "#fff";
+  g.fillText(text, 1, px * 0.1);
+  return c;
+}
+
+/** A white glyph made the given colour, keeping its alpha. */
+function tint(c, colour) {
+  const out = canvas(c.width, c.height), g = out.getContext("2d");
+  g.drawImage(c, 0, 0);
+  g.globalCompositeOperation = "source-in";
+  g.fillStyle = colour;
+  g.fillRect(0, 0, out.width, out.height);
+  return out;
+}
+
+/** Trims empty columns at the sides (keeps the height). */
+function trim(c, pad = 1) {
+  const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+  let left = c.width, right = -1;
+  for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3] > 8) { left = Math.min(left, x); right = Math.max(right, x); }
+  if (right < left) return c;
+  const out = canvas(right - left + 1 + pad * 2, c.height);
+  out.getContext("2d").drawImage(c, left - pad, 0);
+  return out;
+}
+
+/** Glyph images for a style at a size that makes "88:88" about `width` wide. */
+export function clockGlyphs(style, colour, width = 300) {
+  const st = STYLES[style];
+  const measure = (px) => ["8", "8", ":", "8", "8"].reduce((w, ch) => w + trim(st.draw(ch, px)).width, 0);
+  let px = 10;
+  while (px > 3 && measure(px) > width) px -= 0.5;
+  const glyphs = {};
+  for (const ch of CLOCK_CHARS) glyphs[ch] = tint(ch === " " ? canvas(charWidth(px) * 2, st.draw("8", px).height) : trim(st.draw(ch, px)), colour);
+  // every digit as wide as the widest, so the clock doesn't shift as it ticks
+  const dw = Math.max(...[..."0123456789"].map((d) => glyphs[d].width));
+  for (const d of "0123456789") {
+    const c = canvas(dw, glyphs[d].height);
+    c.getContext("2d").drawImage(glyphs[d], Math.floor((dw - glyphs[d].width) / 2), 0);
+    glyphs[d] = c;
+  }
+  return glyphs;
+}
+
+function textGlyphs(chars, colour, px) {
+  const glyphs = {};
+  for (const ch of chars) glyphs[ch] = tint(ch === " " ? canvas(charWidth(px), px * 1.3) : trim(textGlyph(ch, px), 0), colour);
+  return glyphs;
+}
+
+// ---------- the face ----------
+
+const TYPE = { clock: 1, date: 2, cpu: 5, memory: 6, image: 8, weekday: 9 };
+const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+/** What the window lets you choose. */
+export const DEFAULT_FACE = { style: "extruded", colour: "#33ff99", hours: "24", date: "ymd", weekday: false, cpu: false, memory: false, behind: "loop", place: "top" };
+
+/** The text a date format shows (as the hub draws it). */
+function dateText(fmt, d) {
+  const p = (n) => String(n).padStart(2, "0");
+  return fmt === "dmy" ? `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()}` : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function dim(colour) {
+  const n = parseInt(colour.slice(1), 16);
+  const f = (v) => Math.round(v * 0.55 + 18);
+  return `rgb(${f((n >> 16) & 255)},${f((n >> 8) & 255)},${f(n & 255)})`;
+}
+
+/** Builds the face's elements: each { type, x, y, w, h, format, align, interval, role, images: [{ code, canvas }] }.
+ * `background` is a list of ImageData frames (or empty for black). */
+export function layout(face, background = []) {
+  const els = [];
+  if (background.length) {
+    els.push({
+      type: TYPE.image, x: 0, y: 0, w: 320, h: 170, format: 0, align: 1, interval: 160, role: 1,
+      images: background.map((f, i) => {
+        const c = canvas(320, 170);
+        c.getContext("2d").putImageData(f, 0, 0);
+        return { code: i, canvas: c };
+      }),
+    });
+  }
+  const g = clockGlyphs(face.style, face.colour, 300);
+  const sample = face.hours === "12" ? "88:88 PM" : "88:88";
+  const cw = [...sample].reduce((w, ch) => w + g[ch].width, 0);
+  const chH = g["8"].height;
+  const x = face.place === "left" ? 10 : Math.round((320 - cw) / 2);
+  const y = face.place === "centre" ? Math.round((170 - chH) / 2) - 14 : 14;
+  els.push({
+    type: TYPE.clock, x, y, w: Math.min(320 - x, cw + 4), h: chH, format: face.hours === "12" ? 2 : 0, align: face.place === "left" ? 0 : 1, interval: 100, role: 0,
+    images: Object.entries(g).map(([ch, c]) => ({ code: ch.charCodeAt(0), canvas: c })),
+  });
+
+  // the small line under the clock
+  const small = dim(face.colour);
+  let lineY = Math.min(150, y + chH + 6);
+  const line = [];
+  if (face.date !== "off") line.push({ type: TYPE.date, format: face.date === "dmy" ? 1 : 0, chars: "0123456789-", sample: dateText(face.date, new Date()) });
+  if (face.weekday) line.push({ type: TYPE.weekday, format: 0, chars: null, sample: "wed" });
+  if (face.cpu) line.push({ type: TYPE.cpu, format: 1, chars: "0123456789%", sample: "100%" });
+  if (face.memory) line.push({ type: TYPE.memory, format: 1, chars: "0123456789%", sample: "100%" });
+  const px = 12, gap = 16;
+  const parts = line.map((it) => {
+    let images;
+    if (it.type === TYPE.weekday) {
+      images = WEEKDAYS.map((d, i) => ({ code: 57344 + i, canvas: tint(trim(textGlyph(d, px), 0), small) }));
+      images.push({ code: 57351, canvas: tint(textGlyph("-", px), small) });
+    } else {
+      const gl = textGlyphs(it.chars, small, px);
+      images = Object.entries(gl).map(([ch, c]) => ({ code: ch.charCodeAt(0), canvas: c }));
+    }
+    const w = it.type === TYPE.weekday ? Math.max(...images.map((i) => i.canvas.width)) : [...it.sample].reduce((s, ch) => s + (images.find((i) => i.code === ch.charCodeAt(0))?.canvas.width || 0), 0);
+    return { ...it, images, w: w + 2, h: Math.ceil(px * 1.3) };
+  });
+  const total = parts.reduce((s, p) => s + p.w, 0) + gap * Math.max(0, parts.length - 1);
+  let lx = face.place === "left" ? 12 : Math.round((320 - total) / 2);
+  for (const p of parts) {
+    els.push({ type: p.type, x: lx, y: lineY, w: p.w, h: p.h, format: p.format, align: 0, interval: 100, role: 0, images: p.images });
+    lx += p.w + gap;
+  }
+  return els;
+}
+
+/** Draws a face the way the hub will (for the preview). */
+export function preview(ctx, els, now = new Date(), frame = 0) {
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, 320, 170);
+  const p = (n) => String(n).padStart(2, "0");
+  for (const e of els) {
+    if (e.type === TYPE.image) {
+      ctx.drawImage(e.images[frame % e.images.length].canvas, e.x, e.y);
+      continue;
+    }
+    let text;
+    if (e.type === TYPE.clock) {
+      let h = now.getHours();
+      if (e.format === 2) h = h % 12 || 12;
+      text = `${p(h)}:${p(now.getMinutes())}` + (e.format === 2 ? (now.getHours() < 12 ? " AM" : " PM") : "");
+    } else if (e.type === TYPE.date) text = e.format === 1 ? `${p(now.getDate())}-${p(now.getMonth() + 1)}-${now.getFullYear()}` : `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+    else if (e.type === TYPE.weekday) text = String.fromCharCode(57344 + now.getDay());
+    else text = "12%";
+    const glyphs = [...text].map((ch) => e.images.find((i) => i.code === ch.charCodeAt(0))?.canvas).filter(Boolean);
+    const w = glyphs.reduce((s, c) => s + c.width, 0);
+    let x = e.align === 1 ? e.x + (e.w - w) / 2 : e.align === 2 ? e.x + e.w - w : e.x;
+    for (const c of glyphs) {
+      ctx.drawImage(c, Math.round(x), e.y + Math.round((e.h - c.height) / 2));
+      x += c.width;
+    }
+  }
+}
+
+const HEADER = 64, ELEMENT = 32, IMAGE = 16, MAX_BYTES = 1572848;
+
+/** The HMFACE1 file for the elements. */
+export function encode(els, name = "hubtty") {
+  const json = new TextEncoder().encode(JSON.stringify({ version: 1, name, author: "hubtty", width: 320, height: 170 }));
+  const images = [];
+  for (const e of els)
+    for (const im of e.images) {
+      const c = im.canvas, d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+      const bytes = new Uint8Array(c.width * c.height * 3);
+      for (let k = 0, o = 0; k < d.length; k += 4, o += 3) {
+        const v = ((d[k] >> 3) << 11) | ((d[k + 1] >> 2) << 5) | (d[k + 2] >> 3);
+        bytes[o] = v & 255;
+        bytes[o + 1] = v >> 8;
+        bytes[o + 2] = d[k + 3];
+      }
+      images.push({ code: im.code, w: c.width, h: c.height, bytes });
+    }
+  if (images.length > 512) throw new Error("too many images in this face");
+  const elOff = HEADER, imgOff = elOff + els.length * ELEMENT, jsonOff = imgOff + images.length * IMAGE;
+  const size = jsonOff + json.length + images.reduce((s, i) => s + i.bytes.length, 0);
+  if (size > MAX_BYTES) throw new Error(`the face is ${(size / 1048576).toFixed(2)} MB; the hub takes 1.5 MB`);
+  const f = new Uint8Array(size), v = new DataView(f.buffer);
+  f.set([72, 77, 70, 65, 67, 69, 49, 0]); // "HMFACE1\0"
+  v.setUint16(8, 1, true);
+  v.setUint16(10, HEADER, true);
+  v.setUint32(12, size, true);
+  v.setUint16(20, 320, true);
+  v.setUint16(22, 170, true);
+  v.setUint16(24, els.length, true);
+  v.setUint16(26, images.length, true);
+  v.setUint32(28, elOff, true);
+  v.setUint32(32, imgOff, true);
+  v.setUint32(36, jsonOff, true);
+  v.setUint32(40, json.length, true);
+  v.setUint32(44, 0x000000, true); // background colour
+  f[48] = 80;
+  f.set(json, jsonOff);
+  let data = jsonOff + json.length, idx = 0;
+  els.forEach((e, n) => {
+    const o = elOff + n * ELEMENT;
+    f[o] = e.type;
+    f[o + 1] = 0; // blink
+    f[o + 2] = e.format;
+    f[o + 3] = e.align;
+    if (e.type !== TYPE.image) f[o + 23] = 0xa1;
+    else f[o + 22] = e.role || 2;
+    v.setInt16(o + 4, e.x, true);
+    v.setInt16(o + 6, e.y, true);
+    [e.w, e.h, idx, e.images.length, e.interval].forEach((x, i) => v.setUint16(o + 8 + 2 * i, x, true));
+    for (let k = 0; k < e.images.length; k++, idx++) {
+      const im = images[idx], t = imgOff + idx * IMAGE;
+      v.setUint16(t, im.code, true);
+      v.setUint16(t + 2, im.w, true);
+      v.setUint16(t + 4, im.h, true);
+      v.setUint32(t + 8, data, true);
+      v.setUint32(t + 12, im.bytes.length, true);
+      f.set(im.bytes, data);
+      data += im.bytes.length;
+    }
+  });
+  v.setUint32(16, crc32(f.subarray(20)), true);
+  return f;
+}
+
+let CRC_TABLE;
+function crc32(bytes) {
+  if (!CRC_TABLE) {
+    CRC_TABLE = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      CRC_TABLE[n] = c >>> 0;
+    }
+  }
+  let c = 0xffffffff;
+  for (const b of bytes) c = CRC_TABLE[(c ^ b) & 255] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
