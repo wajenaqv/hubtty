@@ -176,14 +176,13 @@ function panel(p) {
     <h2>time and date</h2>
     <div class="row"><span>hours</span>${choice("hours", [["24", "24 hours (18:30)"], ["12", "12 hours (6:30 PM)"]], F.hours)}</div>
     <div class="row"><span>date</span><span><button class="check" data-flag="date">show the date</button></span></div>
-    <details id="more"${moreOpen ? " open" : ""}><summary>more options</summary>
-      <div class="row"><span>behind it</span>${choice("behind", [["loop", "your animation, dimmed"], ["still", "a still of it"], ["black", "black"]], F.behind)}</div>
-      ${digits ? `<div class="row"><span>digits</span>${choice("style", Object.entries(face.STYLES).map(([k, s]) => [k, s.label]), F.style)}</div>` : ""}
-      <div class="row"><span>date looks like</span>${choice("datefmt", [["ymd", "2026-11-29"], ["dmy", "29-11-2026"]], F.date === "dmy" ? "dmy" : "ymd")}</div>
-      ${F.template === "clock" ? `
-      <div class="row"><span>also under the time</span><span class="choices"><button class="check" data-flag="weekday">weekday</button><button class="check" data-flag="cpu">cpu</button><button class="check" data-flag="memory">memory</button></span></div>
-      <div class="row"><span>place</span>${choice("place", [["top", "top"], ["centre", "middle"], ["left", "left"]], F.place)}</div>` : ""}
-    </details>
+    <div class="row"><span>date looks like</span>${choice("datefmt", [["ymd", "2026-11-29"], ["dmy", "29-11-2026"]], F.date === "dmy" || F.dateStyle === "dmy" ? "dmy" : "ymd")}</div>
+    ${F.template === "clock" ? `<div class="row"><span>also under the time</span><span class="choices"><button class="check" data-flag="weekday">weekday</button><button class="check" data-flag="cpu">cpu</button><button class="check" data-flag="memory">memory</button></span></div>` : ""}
+    ${digits ? `<h2>digits</h2><div class="row"><span>style</span>${choice("style", Object.entries(face.STYLES).map(([k, s]) => [k, s.label]), F.style)}</div>` : ""}
+    <h2>layout</h2>
+    <div class="row"><span>behind it</span>${choice("behind", [["loop", "your animation, dimmed"], ["still", "a still of it"], ["black", "black"]], F.behind)}</div>
+    ${F.template === "clock" ? `<div class="row"><span>place</span>${choice("place", [["centre", "centre"], ["top", "top"], ["left", "left"]], F.place)}</div>` : ""}
+    <h2>on the hub</h2>
     ${showRow(p)}
     <div class="actions"><button class="btn go" data-send="clock">put this clock on the hub</button>${nowBtn}<span class="note" id="sendnote">takes under a minute · the hub then shows it</span></div>`;
   }
@@ -194,12 +193,15 @@ function panel(p) {
     <h2>picture</h2>
     <div class="drop">drop a gif, png or jpg here, or <button class="btn" data-pick>choose a file</button> <button class="btn" data-jellies>use the jellies</button></div>
     <input type="file" id="file" accept="image/gif,image/png,image/jpeg,image/webp" hidden>
-    <details id="more"${moreOpen ? " open" : ""}><summary>more options</summary>
-      <div class="row"><span>darker</span>${choice("dim", [["1", "no"], ["0.6", "a little"], ["0.4", "a lot"]], G.dim)}</div>
-      <div class="row"><span>fit</span>${choice("fit", [["fill", "fill the screen"], ["whole", "show all of it"]], G.fit)}</div>
-      <div class="row"><span>speed</span><span><input type="range" min="40" max="500" step="10" id="speed" value="${G.interval}"> <span id="speed-v"></span></span></div>
-      <div class="row"><span>frames</span><span><input type="range" min="1" max="${maxFrames()}" id="count" value="${G.count}"> <span id="count-v"></span></span></div>
-    </details>
+    <h2>look</h2>
+    <div class="row"><span>fit</span>${choice("fit", [["fill", "fill the screen"], ["whole", "show all of it"]], G.fit)}</div>
+    <div class="row"><span>darker</span>${choice("dim", [["1", "no"], ["0.6", "a little"], ["0.4", "a lot"]], G.dim)}</div>
+    <p class="note">Darker is for when it goes behind the hub's own pages, so their text stays easy to read.</p>
+    <h2>motion</h2>
+    <div class="row"><span>speed</span><span><input type="range" min="40" max="500" step="10" id="speed" value="${G.interval}"> <span id="speed-v"></span></span></div>
+    <div class="row"><span>frames</span><span><input type="range" min="1" max="${maxFrames()}" id="count" value="${G.count}"> <span id="count-v"></span></span></div>
+    <p class="note">Fewer frames take less of the hub's space and go over faster.</p>
+    <h2>on the hub</h2>
     ${showRow(p)}
     <div class="actions"><button class="btn go" data-send="anim">put this animation on the hub</button>${nowBtn}<span class="note" id="sendnote">takes about a minute and a half for a long one</span></div>`;
   }
@@ -216,12 +218,14 @@ function panel(p) {
     ${showRow(p)}${stockNote}<div class="actions">${nowBtn}</div>`;
 }
 
-let moreOpen = false;
 function render() {
   const p = PAGES.find((x) => x.id === current) || PAGES[4];
   PAGES.forEach((x) => x.el.toggleAttribute("aria-current", x === p));
+  // keep the scroll position when a choice redraws the page
+  const y = $("main").scrollTop, wy = scrollY;
   $("#main").innerHTML = panel(p);
-  $("#more")?.addEventListener("toggle", (e) => (moreOpen = e.target.open));
+  $("main").scrollTop = y;
+  scrollTo(0, wy);
   // (•) choices
   $$("[data-key]").forEach((g) => $$(".choice", g).forEach((c) => c.addEventListener("click", async () => {
     const key = g.dataset.key, v = c.dataset.v;

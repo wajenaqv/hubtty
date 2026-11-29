@@ -213,7 +213,7 @@ const TYPE = { clock: 1, date: 2, cpu: 5, memory: 6, voltage: 7, image: 8, weekd
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
 /** What the window lets you choose. `template` picks one of TEMPLATE_LAYOUTS. */
-export const DEFAULT_FACE = { template: "clock", style: "extruded", colour: "#33ff99", hours: "24", date: "ymd", weekday: false, cpu: false, memory: false, behind: "loop", place: "top" };
+export const DEFAULT_FACE = { template: "clock", style: "extruded", colour: "#33ff99", hours: "24", date: "ymd", weekday: false, cpu: false, memory: false, behind: "loop", place: "centre" };
 
 /** The faces hubtty can build. */
 export const FACE_TEMPLATES = {
@@ -337,13 +337,16 @@ function clockStatsFace(face) {
   const g = clockGlyphs(face.style, c, 280, twelve(face));
   const clock = { type: TYPE.clock, format: hoursFormat(face), images: imagesOf(g) };
   const cs = cellSize(clock);
-  const els = [{ ...clock, x: Math.round((320 - cs.w) / 2), y: 8, w: cs.w, h: cs.h, align: 1, interval: 100, role: 0 }];
-  let y = 8 + cs.h + 6;
+  // the whole block (time, date, stats) centred top to bottom
+  const statsH = 16, dateH = showDate(face) ? 20 : 0;
+  const top = Math.max(4, Math.round((170 - (cs.h + 6 + dateH + 4 + statsH)) / 2));
+  const els = [{ ...clock, x: Math.round((320 - cs.w) / 2), y: top, w: cs.w, h: cs.h, align: 1, interval: 100, role: 0 }];
+  let y = top + cs.h + 6;
   if (showDate(face)) {
     els.push(textEl(TYPE.date, dateFormat(face), dateGlyphs(d, 11), 160, y, 1));
-    y += 20;
+    y += dateH;
   }
-  y = Math.min(146, y + 4);
+  y = Math.min(150, y + 4);
   const px = 12;
   [["cpu", TYPE.cpu, 1, numberGlyphs], ["mem", TYPE.memory, 1, numberGlyphs], ["usb", TYPE.voltage, 0, voltageGlyphs]].forEach(([name, type, format, gl], i) => {
     const x = 18 + i * 100;
@@ -358,13 +361,10 @@ function clockFace(face, els) {
   const g = clockGlyphs(face.style, face.colour, 300, twelve(face));
   const clock = { type: TYPE.clock, format: hoursFormat(face), images: imagesOf(g) };
   const cs = cellSize(clock);
-  const x = face.place === "left" ? 10 : Math.round((320 - cs.w) / 2);
-  const y = face.place === "centre" ? Math.round((170 - cs.h) / 2) - 14 : 14;
-  els.push({ ...clock, x, y, w: Math.min(320 - x, cs.w), h: cs.h, align: face.place === "left" ? 0 : 1, interval: 100, role: 0 });
 
   // the small line under the clock
   const small = dim(face.colour);
-  const px = 12, gap = 14;
+  const px = 12, gap = 14, lineGap = 6;
   const line = [];
   if (face.date !== "off") line.push({ type: TYPE.date, format: face.date === "dmy" ? 1 : 0, images: imagesOf(textGlyphs("0123456789-", small, px)) });
   if (face.weekday) {
@@ -376,8 +376,16 @@ function clockFace(face, els) {
   if (face.memory) line.push({ type: TYPE.memory, format: 1, images: imagesOf(textGlyphs("0123456789% ", small, px)) });
   const parts = line.map((it) => ({ ...it, ...cellSize(it) }));
   const total = parts.reduce((s, p) => s + p.w, 0) + gap * Math.max(0, parts.length - 1);
+
+  // where the block (time + line) goes: middle = centred both ways on the
+  // screen, top = near the top, left = against the left edge, half way down
+  const lineH = parts.length ? lineGap + Math.max(...parts.map((p) => p.h)) : 0;
+  const blockH = cs.h + lineH;
+  const x = face.place === "left" ? 10 : Math.round((320 - cs.w) / 2);
+  const y = face.place === "top" ? 14 : Math.max(4, Math.round((170 - blockH) / 2));
+  els.push({ ...clock, x, y, w: Math.min(320 - x, cs.w), h: cs.h, align: face.place === "left" ? 0 : 1, interval: 100, role: 0 });
   // keep the line on screen: start it no lower than 6 px from the bottom
-  const lineY = Math.min(170 - 6 - Math.max(0, ...parts.map((p) => p.h)), y + cs.h + 6);
+  const lineY = Math.min(170 - 6 - Math.max(0, ...parts.map((p) => p.h)), y + cs.h + lineGap);
   let lx = face.place === "left" ? 12 : Math.round((320 - total) / 2);
   for (const p of parts) {
     els.push({ type: p.type, x: lx, y: lineY, w: p.w, h: p.h, format: p.format, align: 0, interval: 100, role: 0, images: p.images });
