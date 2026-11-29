@@ -221,6 +221,28 @@ page background check and an address index. In brief:
 - 1.3.4 (2026-11-20, test) five animation slots, each with its own frame
   speed; reading an animation back from the hub.
 
+## The ports, from Windows
+
+The HubX is a USB 2 hub chip (WCH, `1A86:8091`) with the screen's
+controller (`C019:B300`) on its port 1. Windows names each device's place
+on the chip `Port_#000N.Hub_#…`, so the chip's children say what's
+plugged in where (cfgmgr32, under a millisecond; `src-tauri/src/ports.rs`):
+
+| Windows port | on the HubX (screen the right way up) |
+|---|---|
+| 1 | the hub's own screen |
+| 2 | bottom USB-C |
+| 3 | top USB-C (by elimination: not yet seen with a device in it) |
+| 4 | left USB-A |
+
+The input is the USB-C on the right. There's no USB 3 side to the chip.
+USB reports no power per port, so Windows knows which ports are in use
+and what's in them, but not how much power each one draws.
+
+How fast the HID side takes reports: 300 status reports in 75 ms, about
+4,000 a second (`live_hid_rate` in `src-tauri/src/status.rs`). That's the
+host side; how fast the hub redraws is a separate limit.
+
 ## Others' work
 
 - [hm-hub](https://github.com/Creationsss/hm-hub) (AGPL): a command-line
@@ -236,7 +258,7 @@ page background check and an address index. In brief:
   firmware disassembled).
 - Whether the HubX can report its ports' power like the Z-NEO's cmd 9: the
   web tool has no such command for the HubX, but its power page measures
-  it.
+  it. Which ports are in use does come from Windows (above).
 - The lights: hubtty doesn't change them yet; the bytes are above.
 - Keyboard ice: needs HID kind 0x13 decoded.
 - 1.3.4's five animation slots and read-back (cmds 55–57).

@@ -80,6 +80,15 @@ Images, 16 bytes each: `code u16` (a character code for text glyphs; the frame i
 
 Faces must stay under 1,572,848 bytes and 512 images.
 
+How the hub draws the live numbers (tried on 1.3.2, 2026-11-30, with a test face and chosen status reports; `live_port_test` in `src-tauri/src/hub.rs`):
+
+- **CPU and memory** come from the status report (HID kind 1), capped at 100: memory 255 showed as `100`. They're right-aligned in the template's cells with no padding drawn: in format 2 (`###`), CPU 5 drew only a `5`, in the third cell; the blank cells take their width but no glyph is drawn there.
+- **The weekday** follows the date in the status report: one picture of codes 57344–57350 (Sunday to Saturday).
+- **Cropping doesn't pick out a digit**: an element one cell wide (left, centre or right aligned) drew nothing.
+- **The voltage** is the hub's own reading, live.
+
+So the CPU, memory and weekday slots are three numbers a host controls, drawn with whatever pictures the face gives each "digit". hubtty's power face uses them for its ports (0 = empty, 1 = in use); see `ports_status` in `src-tauri/src/status.rs`.
+
 ## HID reports
 
 Output reports, 250 bytes including the report ID:

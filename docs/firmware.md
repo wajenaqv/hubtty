@@ -176,6 +176,15 @@ yes, otherwise its own built-in background picture (in the NOR image at
 transition running (`0x08019010`), it sets a flag (byte 7 of the player's
 state at `0x200003CC`, `0x08019294`) and the background starts to move.
 
+**The Power page can be switched off.** HM's web tool always keeps page 2
+in the pages tilting visits (settings byte m + 1), but the firmware takes
+it cleared (tried 2026-11-30, `live_hide_power` in `src-tauri/src/hub.rs`):
+the settings read back without it and the hub stayed on the watch face.
+With no status reports coming, the watch face, player and spectrum pages
+hide, so a hub with Power off and no host shows only its animation (and
+answers, if on). hubtty never sends an empty page list: it falls back to
+Power.
+
 The animation object is at `0x200002B0`; `lv_port_gif.c` plays it. While an
 animation is being uploaded the player stops taking HID data ("HID player
 RX paused for GIF download") and every page shows its own background.
@@ -265,7 +274,10 @@ from the bytes after the instruction.
 - HID kinds hubtty doesn't send yet: 2 (volume), 3 (probably weather),
   0x13 (probably key presses, for keyboard ice).
 - Whether the HubX can report each port's power (the older Z-NEO hub has a
-  command for it; the HubX's power page measures it somewhere).
+  command for it; the HubX's power page measures it somewhere). Nothing
+  found so far: no serial command or HID kind for it, faces get only the
+  input voltage, and Windows doesn't know either (see research.md, "The
+  ports, from Windows").
 - The lights' settings and effects in the blob (bytes are listed in
   research.md, not yet tried).
 - What's in the NOR image after its code: fonts and pictures, in LVGL's
