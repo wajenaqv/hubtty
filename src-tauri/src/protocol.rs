@@ -16,6 +16,8 @@ pub const CMD_CONFIG_READ: u8 = 18;
 pub const CMD_CONFIG: u8 = 19;
 pub const CMD_PC_STATUS: u8 = 21;
 pub const CMD_PAGE: u8 = 22;
+/// the hub took a piece of the sound levels
+pub const CMD_SPECTRUM_TAKEN: u8 = 65;
 pub const CMD_GIF_START: u8 = 49;
 pub const CMD_GIF_DATA: u8 = 50;
 pub const CMD_GIF_DONE: u8 = 52;
@@ -262,6 +264,36 @@ pub fn cover_pieces(rgb565: &[u8]) -> Vec<(u8, Vec<u8>)> {
         .collect()
 }
 
+pub const KIND_SPECTRUM: u8 = 0x20;
+const SPECTRUM_PIECE: usize = 110;
+
+/// The spectrum page's sound levels: 513 bins of a 1024-sample FFT, as
+/// 0..65535, in pieces of 110: `[frame u32, 48000 u32, 1024 u16, 1, 2,
+/// first bin u16, bins u16, 1, bins as u16…]`. The transfer number is the
+/// frame's low byte.
+pub fn spectrum_pieces(frame: u32, bins: &[u16]) -> Vec<(u8, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut first = 0;
+    while first < bins.len() {
+        let n = SPECTRUM_PIECE.min(bins.len() - first);
+        let mut d = Vec::with_capacity(17 + 2 * n);
+        d.extend_from_slice(&frame.to_le_bytes());
+        d.extend_from_slice(&48_000u32.to_le_bytes());
+        d.extend_from_slice(&1024u16.to_le_bytes());
+        d.extend_from_slice(&[1, 2]);
+        d.extend_from_slice(&(first as u16).to_le_bytes());
+        d.extend_from_slice(&(n as u16).to_le_bytes());
+        d.push(1);
+        for v in &bins[first..first + n] {
+            d.extend_from_slice(&v.to_le_bytes());
+        }
+        let piece = if first == 0 { FIRST } else { 0 } | if first + n == bins.len() { LAST } else { 0 };
+        out.push((piece, d));
+        first += n;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -348,5 +380,14 @@ mod tests {
         let r = packet(KIND_PLAYING, 0, FIRST | LAST, 9, &playing_data(PlayState::Playing, 61_000, 200_000));
         assert_eq!(&r[..11], &[0x05, 0xA5, 0x01, 0x0E, 0x10, 0, 3, 9, 0, 9, 0]);
         assert_eq!(&r[11..20], &[2, 0x48, 0xEE, 0, 0, 0x40, 0x0D, 0x03, 0]);
+    }
+
+    #[test]
+    fn spectrum_takes_five_pieces() {
+        let p = spectrum_pieces(0x0102_0304, &vec![9; 513]);
+        assert_eq!(p.len(), 5);
+        assert_eq!((p[0].0, p[4].0), (FIRST, LAST));
+        assert_eq!(&p[1].1[..17], &[4, 3, 2, 1, 0x80, 0xBB, 0, 0, 0, 4, 1, 2, 110, 0, 110, 0, 1]);
+        assert_eq!(p[4].1.len(), 17 + 2 * 73);
     }
 }

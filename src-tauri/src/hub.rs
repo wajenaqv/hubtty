@@ -62,6 +62,8 @@ struct State {
     /// the pieces of one still arriving.
     config: Option<Vec<u8>>,
     config_parts: Vec<Option<Vec<u8>>>,
+    /// counts up each time a whole, checked copy of the settings arrives
+    config_gen: u32,
     /// why there's no connection, in plain words (None while connected)
     problem: Option<String>,
 }
@@ -71,6 +73,8 @@ struct State {
 pub struct Hub {
     state: Arc<Mutex<State>>,
     writer: Arc<Mutex<Option<Box<dyn serialport::SerialPort>>>>,
+    /// held while a settings change is on its way, so two never interleave
+    look_lock: Arc<Mutex<()>>,
 }
 
 /// A snapshot for the window.
@@ -90,7 +94,7 @@ pub struct HubState {
 
 impl Hub {
     pub fn start() -> Hub {
-        let hub = Hub { state: Arc::default(), writer: Arc::default() };
+        let hub = Hub { state: Arc::default(), writer: Arc::default(), look_lock: Arc::default() };
         let h = hub.clone();
         thread::spawn(move || h.serial_loop());
         hub
@@ -129,6 +133,7 @@ impl Hub {
             let (body, crc) = all.split_at(all.len() - 1);
             if crc8(body) == crc[0] {
                 s.config = Some(body.to_vec());
+                s.config_gen = s.config_gen.wrapping_add(1);
             }
         }
     }
@@ -136,6 +141,23 @@ impl Hub {
     /// Changes how the hub's own pages look, by sending back its own
     /// settings with only the look's bytes changed (look.rs).
     pub fn set_look(&self, look: &crate::look::Look) -> Result<(), String> {
+        // One change at a time: each is sent in pieces, and two at once
+        // would mix their pieces into a blob the hub can't use.
+        let _one_at_a_time = self.look_lock.lock().unwrap();
+        // Start from what the hub holds right now, not an older copy: the hub
+        // changes its own settings too (after an upload, say), and writing
+        // an old copy back would undo that.
+        let before = self.state.lock().unwrap().config_gen;
+        if !self.send(CMD_CONFIG_READ, &[]) {
+            return Err("The hub isn't connected.".into());
+        }
+        let asked = Instant::now();
+        while self.state.lock().unwrap().config_gen == before {
+            if asked.elapsed() > Duration::from_secs(2) {
+                return Err("The hub didn't send its settings, so nothing was changed. Try again.".into());
+            }
+            thread::sleep(Duration::from_millis(15));
+        }
         let config = {
             let mut s = self.state.lock().unwrap();
             let Some(cfg) = s.config.as_mut() else { return Err("The hub's settings haven't arrived yet.".into()) };
@@ -335,7 +357,8 @@ impl Hub {
             CMD_GIF_STATUS => self.gif_status(p[0], u32_at(p, 1), u32_at(p, 5), u32_at(p, 9)),
             // the face upload's replies are handled by its waiters below; 21 is
             // the hub saying whether it hears our HID reports (and their version)
-            CMD_FACE_QUERY | CMD_FACE_BEGIN | CMD_FACE_CHUNK | CMD_FACE_FINISH | CMD_PC_STATUS => {}
+            // 65 is the hub taking each piece of the sound levels (frame, pieces, piece)
+            CMD_FACE_QUERY | CMD_FACE_BEGIN | CMD_FACE_CHUNK | CMD_FACE_FINISH | CMD_PC_STATUS | CMD_SPECTRUM_TAKEN => {}
             other => self.log(format!("the hub sent command {other}: {:02X?}", &p[..12])),
         }
         // hand a copy to anyone waiting for this command

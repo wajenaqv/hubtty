@@ -6,6 +6,7 @@
 // protocol.rs  the byte formats
 
 mod hub;
+mod audio;
 mod look;
 mod media;
 mod protocol;

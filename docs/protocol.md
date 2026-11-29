@@ -113,4 +113,8 @@ The hub draws no text of its own: each line comes as a picture of 2-bit greys (0
 
 Title, artist and cover are sent when the song changes; the state every second.
 
-Other kinds, not used by hubtty: 2 system volume (1 byte), 3 (17 bytes, likely the weather), 0x13 audio levels for the spectrum page, 0x20 lyrics.
+### Kind 0x20: sound levels (spectrum page)
+
+What the speakers play as a 1024-sample FFT (Hann window), 513 bins, each the bin's amplitude (a full-scale sine = 1) capped at 1, as `u16` 0..65535. HM Monitor sent a frame each time it had 1024 new samples; hubtty sends 25 a second while sound plays, and one frame of zeros when it stops. In pieces of 110 bins: `frame u32`, `48000 u32` (sample rate), `1024 u16`, `1`, `2`, `first bin u16`, `bins u16`, `1`, then the bins. The transfer number (byte 5) is the frame's low byte. The hub answers each piece over serial with command 65: `[frame, 0, pieces, piece, 48000 u32, 1024 u16, 2]`.
+
+Other kinds, not used by hubtty: 2 system volume (1 byte), 3 (17 bytes, likely the weather), 0x13 (6 bytes from a queue: likely key presses, for "keyboard ice").

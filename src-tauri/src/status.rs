@@ -62,8 +62,22 @@ impl Sender {
         let mut device: Option<hidapi::HidDevice> = None;
         let mut seq: u16 = 0;
         let mut player = Player::default();
+        let sound = crate::audio::Listener::start();
+        let mut spectrum = Spectrum::default();
+        let mut second: Option<std::time::Instant> = None;
         loop {
-            thread::sleep(Duration::from_secs(1));
+            // sound levels every tick; the time and the song once a second
+            thread::sleep(Duration::from_millis(40));
+            if second.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+                let sending = self.options.on.load(Ordering::Relaxed) && self.options.music.load(Ordering::Relaxed);
+                if let (true, Some(dev)) = (sending, device.as_ref()) {
+                    if !spectrum.send(dev, &mut seq, sound.levels()) {
+                        device = None;
+                    }
+                }
+                continue;
+            }
+            second = Some(std::time::Instant::now());
             if !self.options.on.load(Ordering::Relaxed) {
                 device = None;
                 self.last.lock().unwrap().connected = false;
@@ -72,6 +86,7 @@ impl Sender {
             if device.is_none() {
                 device = open_hub(&mut api);
                 player = Player::default(); // a new connection: send the song again
+                spectrum = Spectrum::default();
             }
             let Some(dev) = device.as_ref() else {
                 self.last.lock().unwrap().connected = false;
@@ -160,5 +175,38 @@ impl Player {
             }
         }
         write(protocol::KIND_PLAYING, 0, FIRST | LAST, &protocol::playing_data(now.state(), now.position_ms, now.length_ms))
+    }
+}
+
+/// The spectrum page's side: sound levels while something plays, and one
+/// quiet frame when it stops, so the bars fall.
+#[derive(Default)]
+struct Spectrum {
+    frame: u32,
+    loud: bool,
+}
+
+impl Spectrum {
+    fn send(&mut self, dev: &hidapi::HidDevice, seq: &mut u16, levels: Option<(u32, Vec<u16>)>) -> bool {
+        let bins = match levels {
+            Some((_, bins)) => {
+                self.loud = true;
+                bins
+            }
+            None if self.loud => {
+                self.loud = false;
+                vec![0; crate::audio::BINS]
+            }
+            None => return true,
+        };
+        self.frame = self.frame.wrapping_add(1);
+        for (piece, data) in protocol::spectrum_pieces(self.frame, &bins) {
+            let r = packet(protocol::KIND_SPECTRUM, self.frame as u8, piece, *seq, &data);
+            *seq = seq.wrapping_add(1);
+            if dev.write(&r).is_err() {
+                return false;
+            }
+        }
+        true
     }
 }

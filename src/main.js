@@ -156,7 +156,7 @@ function drawFace() {
 const choice = (key, opts, value) => `<span class="choices" data-key="${key}">${opts.map(([v, l]) => `<button class="choice" data-v="${v}" aria-pressed="${String(value) === String(v)}">${l}</button>`).join("")}</span>`;
 const showRow = (p) => p.always
   ? `<p class="note">Power is the hub's home page, so it's always on.</p>`
-  : `<div class="row"><span>show this page</span><span><button class="check" data-show>yes, when I tilt the hub</button></span></div>`;
+  : `<div class="row"><span>show this page</span><span><button class="check" data-show>include it when I tilt the hub</button></span></div>`;
 const bgRow = (p) => `<div class="row"><span>behind it</span><span><button class="check" data-bg>your animation</button></span></div>
   <p class="note">It shows the animation you put on the hub. Make it "darker" there so the hub's text stays easy to read.</p>`;
 const nowBtn = `<button class="btn" data-now>show it on the hub now</button>`;
@@ -209,7 +209,7 @@ function panel(p) {
   if (p.id === "power") return `<h1>Power</h1><p>The hub draws this page itself: its ports and power.</p>${stand}
     <h2>style</h2>${choice("power_style", [["0", "style 1"], ["1", "style 2"]], look()?.power_style)}
     ${bgRow(p)}${showRow(p)}${stockNote}<div class="actions">${nowBtn}</div>`;
-  if (p.id === "spectrum") return `<h1>Spectrum</h1><p>Music bars the hub draws itself. They move once hubtty can send the hub your music; not yet.</p>${stand}
+  if (p.id === "spectrum") return `<h1>Spectrum</h1><p>Music bars the hub draws itself, moving to whatever this computer plays (hubtty listens to the speakers, never the microphone, and keeps nothing). Off in settings, under "sends the hub".</p>${stand}
     <h2>style</h2>${choice("spectrum_style", SPECTRA.map((s, i) => [String(i + 1), s]), look()?.spectrum_style)}
     ${bgRow(p)}${showRow(p)}${stockNote}<div class="actions">${nowBtn}</div>`;
   if (p.id === "player") return `<h1>Player</h1><p>What's playing on this computer (Spotify, a browser, any player Windows knows about): cover, title, artist and how far in. It only goes to the hub, over USB. Switch it off in settings, under "sends the hub".</p>${stand}
