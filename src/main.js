@@ -148,6 +148,10 @@ if (!localStorage.getItem("hubtty:centred")) {
   localStorage.setItem("hubtty:centred", "1");
 }
 let faceEls = [], designEls = {};
+// each digit style on its own (just the time), for its card; filled in one
+// card a frame (a style costs about 0.1 s the first time)
+const styleEls = new Map();
+const styleId = (k) => [k, F.colour, F.hours].join("|");
 function faceBackground() {
   if (F.behind === "black" || !G.frames.length) return [];
   const frames = F.behind === "still" ? [G.frames[0]] : gif.pick(G.frames, 6);
@@ -185,7 +189,7 @@ function panel(p) {
     <div class="row"><span>date</span><span><button class="check" data-flag="date">show the date</button></span></div>
     <div class="row"><span>date looks like</span>${choice("datefmt", [["ymd", "2026-11-29"], ["dmy", "29-11-2026"]], F.date === "dmy" || F.dateStyle === "dmy" ? "dmy" : "ymd")}</div>
     ${F.template === "clock" ? `<div class="row"><span>also under the time</span><span class="choices"><button class="check" data-flag="weekday">weekday</button><button class="check" data-flag="cpu">cpu</button><button class="check" data-flag="memory">memory</button></span></div>` : ""}
-    ${digits ? `<h2>digits</h2><div class="row"><span>style</span>${choice("style", Object.entries(face.STYLES).map(([k, s]) => [k, s.label]), F.style)}</div>` : ""}
+    ${digits ? `<h2>digits</h2><div class="cards">${Object.entries(face.STYLES).map(([k, s]) => `<button class="card" data-digits="${k}" aria-pressed="${k === F.style}"><canvas width="320" height="170"></canvas>${s.label}</button>`).join("")}</div>` : ""}
     <h2>layout</h2>
     <div class="row"><span>behind it</span>${choice("behind", [["loop", "your animation, dimmed"], ["still", "a still of it"], ["black", "black"]], F.behind)}</div>
     <h2>on the hub</h2>
@@ -257,6 +261,12 @@ function render() {
     } else if (key === "power_style" || key === "spectrum_style") changeLook((l) => (l[key] = +v));
     updatePanel();
   })));
+  $$("[data-digits]").forEach((b) => b.addEventListener("click", () => {
+    F.style = b.dataset.digits;
+    saveFace();
+    drawFace();
+    render();
+  }));
   $$("[data-design]").forEach((b) => b.addEventListener("click", () => {
     F.template = b.dataset.design;
     saveFace();
@@ -470,6 +480,15 @@ function frame(ms) {
   const big = $("#big");
   if (big) drawPage(big.getContext("2d"), PAGES.find((x) => x.id === current), ms);
   $$("[data-design] canvas").forEach((c) => face.preview(c.getContext("2d"), designEls[c.parentElement.dataset.design] || [], new Date(), 0));
+  let drawn = false; // at most one new style card a frame
+  $$("[data-digits] canvas").forEach((c) => {
+    const k = c.parentElement.dataset.digits, id = styleId(k);
+    if (!styleEls.has(id) && !drawn) {
+      drawn = true;
+      styleEls.set(id, face.layout({ ...face.DEFAULT_FACE, template: "clock", style: k, colour: F.colour, hours: F.hours, date: "off", weekday: false, cpu: false, memory: false, place: "centre" }, []));
+    }
+    if (styleEls.has(id)) face.preview(c.getContext("2d"), styleEls.get(id), new Date(), 0);
+  });
   requestAnimationFrame(frame);
 }
 

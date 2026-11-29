@@ -35,10 +35,14 @@ function canvas(w, h) {
 }
 
 /** Character width of the mono font at px. */
+const widths = new Map();
 function charWidth(px) {
-  const c = canvas(1, 1).getContext("2d");
-  c.font = FONT(px);
-  return c.measureText("#").width;
+  if (!widths.has(px)) {
+    const c = canvas(1, 1).getContext("2d");
+    c.font = FONT(px);
+    widths.set(px, c.measureText("#").width);
+  }
+  return widths.get(px);
 }
 
 /** Each style draws one character into a canvas, white on clear; alpha
@@ -161,7 +165,21 @@ function trim(c, pad = 1) {
 
 /** Glyph images for a style at a size that makes the widest time ("88:88",
  * or "88:88 PM" for 12 hours) about `width` wide. */
+const glyphCache = new Map();
 export function clockGlyphs(style, colour, width = 300, twelve = false) {
+  // the same clock is asked for by every design's preview: draw it once
+  // drawn once in white per size, then coloured (cheap) per colour
+  const shape = [style, width, twelve].join("|"), id = shape + "|" + colour;
+  if (!glyphCache.has(id)) {
+    if (!glyphCache.has(shape)) glyphCache.set(shape, drawClockGlyphs(style, "#ffffff", width, twelve));
+    const white = glyphCache.get(shape), coloured = {};
+    for (const ch in white) coloured[ch] = tint(white[ch], colour);
+    glyphCache.set(id, coloured);
+  }
+  return glyphCache.get(id);
+}
+
+function drawClockGlyphs(style, colour, width, twelve) {
   const st = STYLES[style];
   const widest = twelve ? "88:88 PM" : "88:88";
   // (AM / PM are drawn at half size, see smallLetters)
@@ -171,8 +189,16 @@ export function clockGlyphs(style, colour, width = 300, twelve = false) {
     return [...widest].reduce((w, ch) => w + (ch === " " ? charWidth(px) : "APM".includes(ch) ? trim(st.draw(ch, px * 0.5)).width + 1 : ch >= "0" && ch <= "9" ? dw : trim(st.draw(ch, px)).width), 0);
   };
   // as big as fits: the width given, and no taller than about two thirds of the screen
-  let px = st.maxPx ?? 10;
-  while (px > 3 && (measure(px) > width || st.draw("8", px).height > 108)) px -= 0.5;
+  // (found by halving, in half-pixel steps: each try draws every digit)
+  const fits = (px) => st.draw("8", px).height <= 108 && measure(px) <= width;
+  let lo = 6, hi = (st.maxPx ?? 10) * 2; // in half pixels
+  if (fits(hi / 2)) lo = hi;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (fits(mid / 2)) lo = mid;
+    else hi = mid;
+  }
+  const px = lo / 2;
   const glyphs = {};
   for (const ch of CLOCK_CHARS) glyphs[ch] = tint(ch === " " ? canvas(charWidth(px) * 2, st.draw("8", px).height) : trim(st.draw(ch, px)), colour);
   // AM / PM: the same style at about half the size, sitting on the digits' baseline
@@ -203,7 +229,21 @@ function smallLetters(glyphs, draw) {
 }
 
 /** Plain glyphs for small text; digits padded to one width, as the hub's '#' cells are. */
+const textCache = new Map();
 function textGlyphs(chars, colour, px) {
+  // drawn once per text, colour and size (every change redraws every
+  // design's preview); a copy, as callers may swap a glyph
+  const shape = [chars, px].join("|"), id = shape + "|" + colour;
+  if (!textCache.has(id)) {
+    if (!textCache.has(shape)) textCache.set(shape, drawTextGlyphs(chars, "#ffffff", px));
+    const white = textCache.get(shape), coloured = {};
+    for (const ch in white) coloured[ch] = tint(white[ch], colour);
+    textCache.set(id, coloured);
+  }
+  return { ...textCache.get(id) };
+}
+
+function drawTextGlyphs(chars, colour, px) {
   const glyphs = {};
   for (const ch of chars) glyphs[ch] = tint(ch === " " ? canvas(charWidth(px), px * 1.3) : trim(textGlyph(ch, px), 1), colour);
   const digits = [...chars].filter((ch) => /\d/.test(ch));
@@ -269,8 +309,11 @@ function textEl(type, format, glyphs, x, y, align = 0) {
 }
 
 /** A fixed label (a sticker with one picture). */
+const labelCache = new Map();
 function labelEl(text, colour, px, x, y, align = 0) {
-  const c = tint(trim(textGlyph(text, px), 1), colour);
+  const id = [text, colour, px].join("|");
+  if (!labelCache.has(id)) labelCache.set(id, tint(trim(textGlyph(text, px), 1), colour));
+  const c = labelCache.get(id);
   const left = align === 1 ? Math.round(x - c.width / 2) : align === 2 ? Math.round(x - c.width) : x;
   return { type: TYPE.image, format: 0, align: 0, interval: 1000, role: 2, x: left, y, w: c.width, h: c.height, images: [{ code: 0, canvas: c }] };
 }

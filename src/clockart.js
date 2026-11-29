@@ -27,10 +27,14 @@ const PIX = {
   M: ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
 };
 
+const widths = new Map();
 function charWidth(px) {
-  const g = document.createElement("canvas").getContext("2d");
-  g.font = FONT(px);
-  return g.measureText("#").width;
+  if (!widths.has(px)) {
+    const g = document.createElement("canvas").getContext("2d");
+    g.font = FONT(px);
+    widths.set(px, g.measureText("#").width);
+  }
+  return widths.get(px);
 }
 
 /** Rows of cells [character, dim] drawn into a canvas, a cell px tall. */
