@@ -11,7 +11,7 @@ A small, local app for the **HM Lab HubX** USB hub and its 320 × 170 screen. It
 
 Everything stays on your computer. hubtty talks only to the hub over USB: no internet, no account, no telemetry.
 
-Unofficial and not affiliated with HM Lab. The protocol was worked out for interoperability and is written up in [docs/protocol.md](docs/protocol.md).
+Unofficial and not affiliated with HM Lab. The protocol was worked out for interoperability and is written up in [docs/protocol.md](docs/protocol.md); what we understand of the hub's firmware is in [docs/firmware.md](docs/firmware.md) and the rest of the research in [docs/research.md](docs/research.md).
 
 ## Install
 

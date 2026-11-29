@@ -1,0 +1,7 @@
+{
+  "name": "hubtty-firmware-tools",
+  "private": true,
+  "type": "module",
+  "description": "Reads HM's HubX firmware for docs/firmware.md. The firmware itself is not in this repo.",
+  "dependencies": { "capstone-wasm": "1.0.3" }
+}

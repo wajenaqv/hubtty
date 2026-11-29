@@ -4,3 +4,8 @@ src-tauri/target/
 src-tauri/gen/
 *.log
 .DS_Store
+
+# HM firmware images and listings (docs/firmware.md): never committed
+tools/firmware/*.bin
+tools/firmware/*.lst
+tools/firmware/node_modules/

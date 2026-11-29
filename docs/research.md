@@ -114,6 +114,10 @@ c.y.qq.com, which sends your song titles there; hubtty doesn't.
 
 ## Firmware
 
+The firmware has its own document, [firmware.md](firmware.md): hardware,
+memory map, updates, the device feature table, the settings in RAM, the
+page background check and an address index. In brief:
+
 - Two images, both public on HM's site next to the web tool:
   `res/flash_bin_data_chip.bin.gz` (the microcontroller's own flash) and
   `res/flash_bin_data_nor.bin.gz` (the separate 16 MB NOR chip: most likely
