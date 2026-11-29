@@ -171,9 +171,18 @@ export function clockGlyphs(style, colour, width = 300) {
   return glyphs;
 }
 
+/** Plain glyphs for small text; digits padded to one width, as the hub's '#' cells are. */
 function textGlyphs(chars, colour, px) {
   const glyphs = {};
-  for (const ch of chars) glyphs[ch] = tint(ch === " " ? canvas(charWidth(px), px * 1.3) : trim(textGlyph(ch, px), 0), colour);
+  for (const ch of chars) glyphs[ch] = tint(ch === " " ? canvas(charWidth(px), px * 1.3) : trim(textGlyph(ch, px), 1), colour);
+  const digits = [...chars].filter((ch) => /\d/.test(ch));
+  const dw = Math.max(0, ...digits.map((d) => glyphs[d].width));
+  for (const d of digits) {
+    const c = canvas(dw, glyphs[d].height);
+    c.getContext("2d").drawImage(glyphs[d], Math.floor((dw - glyphs[d].width) / 2), 0);
+    glyphs[d] = c;
+  }
+  if (glyphs[" "]) glyphs[" "] = canvas(dw || glyphs[" "].width, glyphs[" "].height);
   return glyphs;
 }
 
@@ -184,12 +193,6 @@ const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
 /** What the window lets you choose. */
 export const DEFAULT_FACE = { style: "extruded", colour: "#33ff99", hours: "24", date: "ymd", weekday: false, cpu: false, memory: false, behind: "loop", place: "top" };
-
-/** The text a date format shows (as the hub draws it). */
-function dateText(fmt, d) {
-  const p = (n) => String(n).padStart(2, "0");
-  return fmt === "dmy" ? `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()}` : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
 
 function dim(colour) {
   const n = parseInt(colour.slice(1), 16);
@@ -212,44 +215,66 @@ export function layout(face, background = []) {
     });
   }
   const g = clockGlyphs(face.style, face.colour, 300);
-  const sample = face.hours === "12" ? "88:88 PM" : "88:88";
-  const cw = [...sample].reduce((w, ch) => w + g[ch].width, 0);
-  const chH = g["8"].height;
-  const x = face.place === "left" ? 10 : Math.round((320 - cw) / 2);
-  const y = face.place === "centre" ? Math.round((170 - chH) / 2) - 14 : 14;
-  els.push({
-    type: TYPE.clock, x, y, w: Math.min(320 - x, cw + 4), h: chH, format: face.hours === "12" ? 2 : 0, align: face.place === "left" ? 0 : 1, interval: 100, role: 0,
-    images: Object.entries(g).map(([ch, c]) => ({ code: ch.charCodeAt(0), canvas: c })),
-  });
+  const clock = { type: TYPE.clock, format: face.hours === "12" ? 2 : 0, images: imagesOf(g) };
+  const cs = cellSize(clock);
+  const x = face.place === "left" ? 10 : Math.round((320 - cs.w) / 2);
+  const y = face.place === "centre" ? Math.round((170 - cs.h) / 2) - 14 : 14;
+  els.push({ ...clock, x, y, w: Math.min(320 - x, cs.w), h: cs.h, align: face.place === "left" ? 0 : 1, interval: 100, role: 0 });
 
   // the small line under the clock
   const small = dim(face.colour);
-  let lineY = Math.min(150, y + chH + 6);
+  const px = 12, gap = 14;
   const line = [];
-  if (face.date !== "off") line.push({ type: TYPE.date, format: face.date === "dmy" ? 1 : 0, chars: "0123456789-", sample: dateText(face.date, new Date()) });
-  if (face.weekday) line.push({ type: TYPE.weekday, format: 0, chars: null, sample: "wed" });
-  if (face.cpu) line.push({ type: TYPE.cpu, format: 1, chars: "0123456789%", sample: "100%" });
-  if (face.memory) line.push({ type: TYPE.memory, format: 1, chars: "0123456789%", sample: "100%" });
-  const px = 12, gap = 16;
-  const parts = line.map((it) => {
-    let images;
-    if (it.type === TYPE.weekday) {
-      images = WEEKDAYS.map((d, i) => ({ code: 57344 + i, canvas: tint(trim(textGlyph(d, px), 0), small) }));
-      images.push({ code: 57351, canvas: tint(textGlyph("-", px), small) });
-    } else {
-      const gl = textGlyphs(it.chars, small, px);
-      images = Object.entries(gl).map(([ch, c]) => ({ code: ch.charCodeAt(0), canvas: c }));
-    }
-    const w = it.type === TYPE.weekday ? Math.max(...images.map((i) => i.canvas.width)) : [...it.sample].reduce((s, ch) => s + (images.find((i) => i.code === ch.charCodeAt(0))?.canvas.width || 0), 0);
-    return { ...it, images, w: w + 2, h: Math.ceil(px * 1.3) };
-  });
+  if (face.date !== "off") line.push({ type: TYPE.date, format: face.date === "dmy" ? 1 : 0, images: imagesOf(textGlyphs("0123456789-", small, px)) });
+  if (face.weekday) {
+    const images = WEEKDAYS.map((d, i) => ({ code: 57344 + i, canvas: tint(trim(textGlyph(d, px), 0), small) }));
+    images.push({ code: 57351, canvas: tint(trim(textGlyph("-", px), 0), small) });
+    line.push({ type: TYPE.weekday, format: 0, images });
+  }
+  if (face.cpu) line.push({ type: TYPE.cpu, format: 1, images: imagesOf(textGlyphs("0123456789% ", small, px)) });
+  if (face.memory) line.push({ type: TYPE.memory, format: 1, images: imagesOf(textGlyphs("0123456789% ", small, px)) });
+  const parts = line.map((it) => ({ ...it, ...cellSize(it) }));
   const total = parts.reduce((s, p) => s + p.w, 0) + gap * Math.max(0, parts.length - 1);
+  // keep the line on screen: start it no lower than 6 px from the bottom
+  const lineY = Math.min(170 - 6 - Math.max(0, ...parts.map((p) => p.h)), y + cs.h + 6);
   let lx = face.place === "left" ? 12 : Math.round((320 - total) / 2);
   for (const p of parts) {
     els.push({ type: p.type, x: lx, y: lineY, w: p.w, h: p.h, format: p.format, align: 0, interval: 100, role: 0, images: p.images });
     lx += p.w + gap;
   }
   return els;
+}
+
+const imagesOf = (glyphs) => Object.entries(glyphs).map(([ch, c]) => ({ code: ch.charCodeAt(0), canvas: c }));
+
+/** What the hub lays each kind of text out as: '#' is a digit cell, as wide
+ * as the widest digit (or '-'); everything else is its own glyph. */
+const TEMPLATES = {
+  [TYPE.clock]: ["##:##", "##:##:##", "##:## AM"],
+  [TYPE.date]: ["####-##-##", "##-##-####", "##-##", "##/##", "####/##/##"],
+  [TYPE.cpu]: ["CPU ###%", "###%", "###", "###%"],
+  [TYPE.memory]: ["MEM ###%", "###%", "###", "###%"],
+};
+
+/** The cells of an element's text, as the hub sizes them: [{ ch, w }]. */
+function cells(el, text) {
+  const byCode = new Map(el.images.map((i) => [i.code, i.canvas]));
+  const digitW = Math.max(1, ...el.images.filter((i) => (i.code >= 48 && i.code <= 57) || i.code === 45).map((i) => i.canvas.width));
+  if (el.type === TYPE.weekday) return [{ ch: text, w: Math.max(1, ...el.images.map((i) => i.canvas.width)) }];
+  const template = TEMPLATES[el.type][el.format];
+  return [...template].map((t, k) => {
+    const ch = text ? text[k] ?? " " : t;
+    let w;
+    if (t === "#") w = digitW;
+    else if (el.type === TYPE.clock && t === "A") w = Math.max(byCode.get(65)?.width || 0, byCode.get(80)?.width || 0);
+    else w = byCode.get(t.charCodeAt(0))?.width || 1;
+    return { ch, w };
+  });
+}
+
+/** The box an element needs so nothing is cropped: the template's width and the tallest glyph. */
+function cellSize(el) {
+  return { w: cells(el).reduce((s, c) => s + c.w, 0), h: Math.max(...el.images.map((i) => i.canvas.height)) };
 }
 
 /** Draws a face the way the hub will (for the preview). */
@@ -269,13 +294,15 @@ export function preview(ctx, els, now = new Date(), frame = 0) {
       text = `${p(h)}:${p(now.getMinutes())}` + (e.format === 2 ? (now.getHours() < 12 ? " AM" : " PM") : "");
     } else if (e.type === TYPE.date) text = e.format === 1 ? `${p(now.getDate())}-${p(now.getMonth() + 1)}-${now.getFullYear()}` : `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
     else if (e.type === TYPE.weekday) text = String.fromCharCode(57344 + now.getDay());
-    else text = "12%";
-    const glyphs = [...text].map((ch) => e.images.find((i) => i.code === ch.charCodeAt(0))?.canvas).filter(Boolean);
-    const w = glyphs.reduce((s, c) => s + c.width, 0);
+    else text = " 12%";
+    const byCode = new Map(e.images.map((i) => [i.code, i.canvas]));
+    const cs = cells(e, text);
+    const w = cs.reduce((s, c) => s + c.w, 0);
     let x = e.align === 1 ? e.x + (e.w - w) / 2 : e.align === 2 ? e.x + e.w - w : e.x;
-    for (const c of glyphs) {
-      ctx.drawImage(c, Math.round(x), e.y + Math.round((e.h - c.height) / 2));
-      x += c.width;
+    for (const c of cs) {
+      const g = byCode.get(c.ch.charCodeAt(0));
+      if (g) ctx.drawImage(g, Math.round(x + (c.w - g.width) / 2), e.y + Math.round((e.h - g.height) / 2));
+      x += c.w;
     }
   }
 }

@@ -55,6 +55,10 @@ struct State {
     progress: Option<Progress>,
     log: VecDeque<String>,
     waiters: Vec<(u8, Sender<[u8; PAYLOAD_LEN]>)>,
+    /// The hub's settings as it last sent them (without the CRC byte), and
+    /// the pieces of one still arriving.
+    config: Option<Vec<u8>>,
+    config_parts: Vec<Option<Vec<u8>>>,
 }
 
 /// Shared between the serial thread and the app's commands.
@@ -72,6 +76,8 @@ pub struct HubState {
     pub info: Option<Info>,
     pub page: Option<u8>,
     pub available_pages: u16,
+    /// Pages the hub cycles through when tilted (bit = page number); None until its settings arrive.
+    pub enabled_pages: Option<u8>,
     pub progress: Option<Progress>,
     pub log: Vec<String>,
 }
@@ -92,9 +98,61 @@ impl Hub {
             info: s.info.clone(),
             page: s.page,
             available_pages: s.available_pages,
+            enabled_pages: s.config.as_deref().and_then(find_pages).map(|i| s.config.as_ref().unwrap()[i + 1]),
             progress: s.progress.clone(),
             log: s.log.iter().rev().cloned().collect(),
         }
+    }
+
+    // ---------- the hub's settings ----------
+
+    /// One piece of the hub's settings: [count, index, len u16, data…].
+    fn config_piece(&self, p: &[u8; PAYLOAD_LEN]) {
+        let (count, index, len) = (p[0] as usize, p[1] as usize, u16_at(p, 2) as usize);
+        if count == 0 || index >= count || len == 0 || len > PAYLOAD_LEN - 4 {
+            return;
+        }
+        let mut s = self.state.lock().unwrap();
+        if index == 0 || s.config_parts.len() != count {
+            s.config_parts = vec![None; count];
+        }
+        s.config_parts[index] = Some(p[4..4 + len].to_vec());
+        if s.config_parts.iter().all(|x| x.is_some()) {
+            let all: Vec<u8> = s.config_parts.drain(..).flatten().flatten().collect();
+            let (body, crc) = all.split_at(all.len() - 1);
+            if crc8(body) == crc[0] {
+                s.config = Some(body.to_vec());
+            }
+        }
+    }
+
+    /// Turns pages on or off in the hub's tilt rotation (bit = page number),
+    /// by sending back its own settings with only that byte changed.
+    pub fn set_enabled_pages(&self, mask: u8) -> Result<(), String> {
+        let config = {
+            let mut s = self.state.lock().unwrap();
+            let Some(cfg) = s.config.as_mut() else { return Err("The hub's settings haven't arrived yet.".into()) };
+            let Some(i) = find_pages(cfg) else { return Err("This firmware doesn't have page settings.".into()) };
+            // the hub needs at least one page, and power (2) is its home
+            cfg[i + 1] = (mask & 0b1111_1100) | (1 << PAGE_POWER);
+            cfg.clone()
+        };
+        let mut blob = config.clone();
+        blob.push(crc8(&config));
+        let size = PAYLOAD_LEN - 4;
+        let count = blob.len().div_ceil(size);
+        for (index, chunk) in blob.chunks(size).enumerate() {
+            let mut p = Vec::with_capacity(4 + chunk.len());
+            p.push(count as u8);
+            p.push(index as u8);
+            p.extend_from_slice(&(chunk.len() as u16).to_le_bytes());
+            p.extend_from_slice(chunk);
+            if !self.send(CMD_CONFIG, &p) {
+                return Err("The hub isn't connected.".into());
+            }
+        }
+        self.log(format!("pages on the hub: {}", (2..=7).filter(|p| mask & (1 << p) != 0).map(page_name).collect::<Vec<_>>().join(", ")));
+        Ok(())
     }
 
     pub fn log(&self, line: impl Into<String>) {
@@ -143,7 +201,7 @@ impl Hub {
 
     fn run_port(&self, name: &str) -> Result<(), String> {
         let mut port = serialport::new(name, 115_200)
-            .timeout(Duration::from_millis(100))
+            .timeout(Duration::from_millis(50))
             .open()
             .map_err(|e| format!("can't open {name}: {e}"))?;
         // DTR on: the hub's USB serial only talks once a program has the port open
@@ -158,7 +216,13 @@ impl Hub {
         let mut buf = [0u8; 4096];
         let mut last_hello = Instant::now();
         loop {
-            match port.read(&mut buf) {
+            // On Windows a read waits until its buffer is full or the timeout
+            // passes, so ask for exactly what has arrived (at least one byte,
+            // which returns as soon as the hub says anything). Reading a fixed
+            // 4 KB added ~100 ms to every reply and made faces crawl.
+            let waiting = port.bytes_to_read().map_err(|e| e.to_string())? as usize;
+            let want = waiting.clamp(1, buf.len());
+            match port.read(&mut buf[..want]) {
                 Ok(0) => {}
                 Ok(n) => {
                     for f in reader.push(&buf[..n]) {
@@ -204,8 +268,16 @@ impl Hub {
                 };
                 self.log(format!("HM HubX, firmware 0x{:X}, {} MB, up to {} GIF frames", info.firmware, info.flash_mb, info.max_gif_frames));
                 self.state.lock().unwrap().info = Some(info);
-                // ask which page is showing
+                // ask which page is showing, and for the hub's settings
                 self.send(CMD_PAGE, &[0]);
+                self.send(CMD_CONFIG_READ, &[]);
+            }
+            CMD_CONFIG => {
+                let had = self.state.lock().unwrap().config.is_some();
+                self.config_piece(p);
+                if !had && self.state.lock().unwrap().config.is_some() {
+                    self.log("read the hub's settings");
+                }
             }
             CMD_PAGE => {
                 let mut s = self.state.lock().unwrap();
@@ -430,6 +502,19 @@ impl Hub {
     fn set_progress(&self, what: &str, done: u32, total: u32, state: &str) {
         self.state.lock().unwrap().progress = Some(Progress { what: what.into(), done, total, state: state.into() });
     }
+}
+
+/// Where the page settings sit in the hub's settings: a marker byte (166),
+/// the enabled-pages byte, then the six pages in order (each 2..=7 once).
+fn find_pages(cfg: &[u8]) -> Option<usize> {
+    (0..cfg.len().saturating_sub(7)).rev().find(|&i| {
+        if cfg[i] != 166 {
+            return false;
+        }
+        let mut order: Vec<u8> = cfg[i + 2..i + 8].to_vec();
+        order.sort_unstable();
+        order == [2, 3, 4, 5, 6, 7]
+    })
 }
 
 /// The hub's serial port, found by its USB IDs.

@@ -55,7 +55,6 @@ struct AppState {
     send_cpu: bool,
     send_memory: bool,
     autostart: bool,
-    hm_monitor: bool,
 }
 
 #[tauri::command]
@@ -67,7 +66,6 @@ fn state(app: AppHandle, hub: tauri::State<hub::Hub>, sender: tauri::State<statu
         send_cpu: sender.options.cpu.load(Ordering::Relaxed),
         send_memory: sender.options.memory.load(Ordering::Relaxed),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
-        hm_monitor: hm_monitor_running(),
     }
 }
 
@@ -113,25 +111,10 @@ fn set_autostart(app: AppHandle, on: bool) -> Result<(), String> {
     if on { a.enable() } else { a.disable() }.map_err(|e| e.to_string())
 }
 
-fn hm_monitor_running() -> bool {
-    let Ok(mut sys) = sysinfo::System::new() else { return false };
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    sys.processes().values().any(|p| p.name().to_string_lossy().starts_with("HM Monitor"))
-}
-
-/// HM Monitor and hubtty would both send status reports; stop theirs.
+/// Which pages the hub cycles through when it's tilted (bit = page number).
 #[tauri::command]
-fn stop_hm_monitor(hub: tauri::State<hub::Hub>) -> usize {
-    let Ok(mut sys) = sysinfo::System::new() else { return 0 };
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    let mut stopped = 0;
-    for p in sys.processes().values() {
-        if p.name().to_string_lossy().starts_with("HM Monitor") && p.kill() {
-            stopped += 1;
-        }
-    }
-    hub.log(format!("stopped HM Monitor ({stopped})"));
-    stopped
+fn set_hub_pages(hub: tauri::State<hub::Hub>, mask: u8) -> Result<(), String> {
+    hub.set_enabled_pages(mask)
 }
 
 /// The window is made when it's opened and destroyed when it's closed
@@ -161,7 +144,6 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             &MenuItem::with_id(app, "page-3", "Watch face", true, None::<&str>)?,
             &MenuItem::with_id(app, "page-4", "GIF", true, None::<&str>)?,
             &MenuItem::with_id(app, "page-2", "Power", true, None::<&str>)?,
-            &MenuItem::with_id(app, "page-6", "Answers", true, None::<&str>)?,
         ],
     )?;
     let autostart = CheckMenuItem::with_id(app, "autostart", "Start at login", true, app.autolaunch().is_enabled().unwrap_or(false), None::<&str>)?;
@@ -227,7 +209,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_window(app)))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![state, show_page, send_gif, send_face, set_option, set_autostart, stop_hm_monitor])
+        .invoke_handler(tauri::generate_handler![state, show_page, send_gif, send_face, set_option, set_autostart, set_hub_pages])
         .setup(|app| {
             let settings = load_settings(app.handle());
             app.manage(hub::Hub::start());

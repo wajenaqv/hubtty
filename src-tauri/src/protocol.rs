@@ -12,6 +12,8 @@ pub const REPORT_LEN: usize = 250;
 
 // Serial commands
 pub const CMD_HELLO: u8 = 17;
+pub const CMD_CONFIG_READ: u8 = 18;
+pub const CMD_CONFIG: u8 = 19;
 pub const CMD_PC_STATUS: u8 = 21;
 pub const CMD_PAGE: u8 = 22;
 pub const CMD_GIF_START: u8 = 49;

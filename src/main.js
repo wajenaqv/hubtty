@@ -76,9 +76,12 @@ async function refresh() {
     $('[data-opt="sending"]').setAttribute("aria-pressed", app.sending);
     $('[data-opt="cpu"]').setAttribute("aria-pressed", app.send_cpu);
     $('[data-opt="memory"]').setAttribute("aria-pressed", app.send_memory);
-    $("#hm-state").textContent = app.hm_monitor ? "HM Monitor is running." : "HM Monitor isn't running.";
-    $$("[data-stop-hm]").forEach((b) => (b.hidden = !app.hm_monitor));
-    $("#hm-warn-screen").hidden = !app.hm_monitor;
+    const known = hub.enabled_pages != null;
+    $("#hub-pages-note").textContent = !conn ? "connect the hub" : known ? "" : "reading the hub's settings…";
+    $$("[data-hp]").forEach((b) => {
+      b.disabled = !known;
+      if (known) b.setAttribute("aria-pressed", !!(hub.enabled_pages & (1 << +b.dataset.hp)));
+    });
     $("#log").textContent = hub.log.join("\n");
   }
 }
@@ -86,7 +89,11 @@ setInterval(refresh, 700);
 refresh();
 
 $$("#pages .page").forEach((b) => b.addEventListener("click", () => call("show_page", { page: +b.dataset.p }).then(refresh, () => {})));
-$$("[data-stop-hm]").forEach((b) => b.addEventListener("click", () => call("stop_hm_monitor").then(refresh)));
+$$("[data-hp]").forEach((b) => b.addEventListener("click", () => {
+  if (b.disabled || app?.hub?.enabled_pages == null) return;
+  const mask = app.hub.enabled_pages ^ (1 << +b.dataset.hp);
+  call("set_hub_pages", { mask }).then(refresh, (e) => ($("#hub-pages-note").textContent = String(e)));
+}));
 $("#set-autostart").addEventListener("click", (e) => call("set_autostart", { on: e.target.getAttribute("aria-pressed") !== "true" }).then(refresh));
 $$("[data-opt]").forEach((b) => b.addEventListener("click", () => call("set_option", { name: b.dataset.opt, on: b.getAttribute("aria-pressed") !== "true" }).then(refresh)));
 

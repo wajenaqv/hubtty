@@ -28,6 +28,8 @@ Every message, both ways, is exactly 253 bytes:
 |---|---|---|
 | 17 | → hub | hello, empty |
 | 17 | ← hub | `hw_id u32`, `fw_version u32`, `flash_bytes u32`, `state u8`, `max_gif_frames u16` |
+| 18 | → hub | send me your settings (empty) |
+| 19 | ↔ | settings, in pieces: `count u8`, `index u8`, `len u16`, data (≤ 246 bytes). Joined, the last byte is a CRC-8 of the rest. See below. |
 | 21 | ← hub | HID status seen: `state u8`, `detected_version u8`, `required_version u8`, `hid_protocol u8` (e.g. `01 0E 0E 01` once status reports arrive) |
 | 22 | → hub | switch page: `[page]`, 2 power, 3 watch face, 4 GIF, 5 spectrum, 6 answers, 7 player (0 = report current) |
 | 49 | → hub | GIF start: `frames u16`, `interval_ms u16`, `bytes u32`, `session u32` |
@@ -44,6 +46,10 @@ Every message, both ways, is exactly 253 bytes:
 | 85 | → hub | face cancel: `token u32` |
 
 A request that gets no reply is sent again after 1.8 s, up to 4 times.
+
+### Settings
+
+The hub's settings are one blob covering everything (language, brightness, screen direction, EQ, lighting, …), so hubtty only ever changes a byte of the blob the hub sent and sends it all back. The pages the hub steps through when tilted sit after a marker byte `166`: one byte of enabled pages (bit n = page n; `252` = pages 2–7 all on, answers is bit 6), then the six pages in order. The hub keeps the change across restarts.
 
 ### GIF data
 
