@@ -1,17 +1,21 @@
-## What's new in 0.1.2
+## What's new in 0.1.3
 
-- **Clocks for the hub standing up.** On the Clock page, choose how the hub sits. Standing on its side, it gets faces made for the tall screen: **stacked** (hours over minutes, big), **column** (one digit under another, the date down the side), **tower** (the time over the CPU and memory rings), and upright versions of clock, stats and clock + stats. The faces you have lying down stay as they are.
+- **A simpler window.** The sidebar is now what you make for the hub: **Face**, **Animation** and **Player**. Face is the hub's one place for a design of yours, so every clock and the power board are in one gallery, with the one on the hub marked. Picking a design only changes the preview; **put this on the hub** sends it.
+- **Hub pages** puts the pages the hub draws itself in one list, in the order tilting goes through them: show it or not, your animation behind it, the spectrum style, and show it now.
+- **The main button stays in view.** The header is one line that stays at the top, with the page's button and how long a send takes.
+- **Settings is a page** instead of a panel sliding in from the side.
+- **Clocks for the hub standing up.** On the Face page, choose how the hub sits. Standing on its side, it gets faces made for the tall screen: **stacked** (hours over minutes, big), **column** (one digit under another, the date down the side), **tower** (the time over the CPU and memory rings), and upright versions of clock, stats and clock + stats. The faces you have lying down stay as they are.
 - **Three new digit styles:** mono, shadow and segments, smooth and glowing, for any clock.
 
 ## What hubtty does
 
 A small, local app for the HM Lab HubX's screen that replaces HM Lab's web tool and HM Monitor.
 
-- **Clock:** watch faces in terminal-style digit styles (and AfterGlow's big, doom, 3d and flip-dot), the date, weekday, CPU and memory, placed where you like.
-- **Player:** what's playing on this computer (Spotify, browsers, any player Windows knows about), with the cover as characters and the title in JetBrains Mono.
-- **Power:** hubtty's own power page, a circuit board with the live USB voltage and a pad at each port that lights while something is plugged in (instead of the hub's own page, if you like).
+- **Face:** clocks in terminal-style digit styles (and AfterGlow's big, doom, 3d and flip-dot), the date, weekday, CPU and memory, placed where you like; or the power board, a circuit board with the live USB voltage and a pad at each port that lights while something is plugged in.
 - **Animation:** put a GIF on the hub, and behind its pages.
-- **The hub's settings:** brightness, which pages tilting visits, flipping, sleep, glitch and more.
+- **Player:** what's playing on this computer (Spotify, browsers, any player Windows knows about), with the cover as characters and the title in JetBrains Mono.
+- **Hub pages:** which of the hub's pages tilting visits, and what's behind them.
+- **The hub's settings:** brightness, flipping, sleep, glitch and more.
 - **Updates:** hubtty looks for a new version once a day and installs it only when you click.
 
 ## Install
