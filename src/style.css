@@ -53,6 +53,10 @@ h2 { font-size: 18px; font-weight: 700; color: var(--accent); margin: 24px 0 10p
 .cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; max-width: 760px; }
 .card { all: unset; cursor: pointer; border: 2px solid var(--line); padding: 6px; color: var(--dim); font-size: 15px; text-align: center; }
 .card canvas { display: block; width: 100%; aspect-ratio: 320 / 170; background: #000; margin-bottom: 5px; }
+/* the hub standing up: upright previews, as tall as the lying-down ones */
+.big canvas.standing { width: 204px; height: 383px; }
+.cards.standing { grid-template-columns: repeat(4, 120px); }
+.cards.standing .card canvas { aspect-ratio: 170 / 320; }
 .card[aria-pressed="true"] { border-color: var(--fg); color: var(--fg); box-shadow: 0 0 10px rgba(var(--glow), .3); }
 .row { display: grid; grid-template-columns: 190px 1fr; gap: 14px; align-items: center; min-height: 42px; max-width: 760px; }
 .row > :first-child { color: var(--dim); }

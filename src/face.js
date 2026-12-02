@@ -130,6 +130,66 @@ export const STYLES = {
 // AfterGlow's styles the owner picked (src/clockart.js has the others too)
 for (const k of PICKED) STYLES[k] = ART[k];
 
+// ---------- glow digits: smooth shapes, not made of characters ----------
+// `px` keeps the character styles' meaning: a glyph is about 9 px tall per px.
+
+/** A character in the mono font, `h` tall, with a soft glow; `depth` adds a
+ * fading shadow down and to the right (an extruded look). */
+function smoothChar(ch, h, depth = 0) {
+  const pad = Math.ceil(h * 0.12), size = h / 0.73;
+  const m = canvas(1, 1).getContext("2d");
+  m.font = FONT(size);
+  const w = m.measureText(ch === " " ? "0" : ch).width;
+  const c = canvas(w + pad * 2 + depth, h + pad * 2 + depth), g = c.getContext("2d");
+  if (ch === " ") return c;
+  g.font = FONT(size);
+  g.textBaseline = "alphabetic";
+  for (let i = depth; i >= 1; i--) {
+    g.fillStyle = `rgba(255,255,255,${0.1 + (0.25 * (depth - i)) / depth})`;
+    g.fillText(ch, pad + i, pad + h + i);
+  }
+  g.shadowColor = "rgba(255,255,255,.6)";
+  g.shadowBlur = h * 0.12;
+  g.fillStyle = "#fff";
+  g.fillText(ch, pad, pad + h);
+  return c;
+}
+
+/** Seven segments, `h` tall, the unlit ones faintly there. */
+const SEVEN = { 0: "abcdef", 1: "bc", 2: "abged", 3: "abgcd", 4: "fgbc", 5: "afgcd", 6: "afgedc", 7: "abc", 8: "abcdefg", 9: "abcdfg", "-": "g" };
+function segmentChar(ch, h) {
+  if (!(ch in SEVEN) && ch !== ":") return smoothChar(ch, h);
+  const pad = Math.ceil(h * 0.1), t = Math.max(2, Math.round(h * 0.1));
+  if (ch === ":") {
+    const c = canvas(t * 3 + pad * 2, h + pad * 2), g = c.getContext("2d");
+    g.shadowColor = "rgba(255,255,255,.6)";
+    g.shadowBlur = t;
+    g.fillStyle = "#fff";
+    g.fillRect(pad + t, pad + h * 0.3, t, t);
+    g.fillRect(pad + t, pad + h * 0.66, t, t);
+    return c;
+  }
+  const w = Math.round(h * 0.52), m = h / 2, on = SEVEN[ch];
+  const c = canvas(w + pad * 2, h + pad * 2), g = c.getContext("2d");
+  const R = {
+    a: [t, 0, w - 2 * t, t], g: [t, m - t / 2, w - 2 * t, t], d: [t, h - t, w - 2 * t, t],
+    f: [0, t, t, m - 1.5 * t], b: [w - t, t, t, m - 1.5 * t], e: [0, m + t / 2, t, m - 1.5 * t], c: [w - t, m + t / 2, t, m - 1.5 * t],
+  };
+  g.translate(pad, pad);
+  for (const k in R) {
+    const lit = on.includes(k);
+    g.shadowColor = lit ? "rgba(255,255,255,.6)" : "transparent";
+    g.shadowBlur = lit ? t * 1.2 : 0;
+    g.fillStyle = lit ? "#fff" : "rgba(255,255,255,.07)";
+    g.fillRect(...R[k]);
+  }
+  return c;
+}
+
+STYLES.mono = { label: "mono", maxPx: 14, draw: (ch, px) => smoothChar(ch, px * 9) };
+STYLES.shadow = { label: "shadow", maxPx: 14, draw: (ch, px) => smoothChar(ch, px * 9, Math.max(2, Math.round(px * 0.5))) };
+STYLES.segments = { label: "segments", maxPx: 14, draw: (ch, px) => segmentChar(ch, px * 9) };
+
 /** Plain text in the mono font, for the date and the small extras. */
 function textGlyph(text, px) {
   const cw = charWidth(px);
@@ -263,7 +323,7 @@ const TYPE = { clock: 1, date: 2, cpu: 5, memory: 6, voltage: 7, image: 8, weekd
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
 /** What the window lets you choose. `template` picks one of TEMPLATE_LAYOUTS. */
-export const DEFAULT_FACE = { template: "clock", style: "extruded", colour: "#33ff99", hours: "24", date: "ymd", weekday: false, cpu: false, memory: false, behind: "loop", place: "centre" };
+export const DEFAULT_FACE = { standing: false, template: "clock", style: "extruded", colour: "#33ff99", hours: "24", date: "ymd", weekday: false, cpu: false, memory: false, behind: "loop", place: "centre" };
 
 /** The faces hubtty can build. */
 export const FACE_TEMPLATES = {
@@ -283,6 +343,15 @@ function dim(colour) {
 /** Builds the face's elements: each { type, x, y, w, h, format, align, interval, role, images: [{ code, canvas }] }.
  * `background` is a list of ImageData frames (or empty for black). */
 export function layout(face, background = []) {
+  if (face.standing) {
+    // standing up: the same design laid out 170 x 320, always on black (the
+    // animation is a lying-down picture)
+    const els = (STANDING[face.template] || STANDING.stacked)(face);
+    // the column is a lying-down face with turned pictures (see columnFace)
+    if (face.template === "column") els.turned = true;
+    else els.size = [PW, PH];
+    return els;
+  }
   const els = [];
   // the power face is a circuit on black: no animation behind it
   if (background.length && face.template !== "power") {
@@ -535,6 +604,264 @@ function clockStatsFace(face) {
   return els;
 }
 
+// ---------- standing up: the same faces laid out 170 wide, 320 tall ----------
+// (the hub takes faces either way round: its face check allows 320 x 170 or
+// 170 x 320; docs/protocol.md)
+
+const PW = 170, PH = 320;
+
+/** The label-and-number rows (cpu, mem, usb) down a standing face, from y. */
+function statRows(face, rows, y, step, px) {
+  const c = face.colour, d = dim(face.colour), els = [];
+  rows.forEach(([name, type, format], i) => {
+    const glyphs = type === TYPE.voltage ? voltageGlyphs(c, px) : numberGlyphs(c, px);
+    els.push(labelEl(name, d, px, 16, y + i * step), textEl(type, format, glyphs, PW - 14, y + i * step, 2));
+  });
+  return els;
+}
+
+const STAT_ROWS = [["cpu", TYPE.cpu, 1], ["mem", TYPE.memory, 1], ["usb", TYPE.voltage, 0]];
+
+function weekdayEl(face, colour, px, cx, y) {
+  const images = WEEKDAYS.map((d, i) => ({ code: 57344 + i, canvas: tint(trim(textGlyph(d, px), 0), colour) }));
+  images.push({ code: 57351, canvas: tint(trim(textGlyph("-", px), 0), colour) });
+  const w = Math.max(...images.map((i) => i.canvas.width)), h = Math.max(...images.map((i) => i.canvas.height));
+  return { type: TYPE.weekday, format: 0, align: 1, interval: 100, role: 0, x: Math.round(cx - w / 2), y, w, h, images };
+}
+
+/** The clock standing up: the time across, then the date, weekday, CPU and
+ * memory one under another. */
+function clockStanding(face) {
+  const c = face.colour, d = dim(face.colour);
+  const g = clockGlyphs(face.style, c, PW - 14, twelve(face));
+  const clock = { type: TYPE.clock, format: hoursFormat(face), images: imagesOf(g) };
+  const cs = cellSize(clock);
+  const lines = [];
+  if (face.weekday) lines.push((y) => weekdayEl(face, c, 16, PW / 2, y));
+  if (showDate(face)) lines.push((y) => textEl(TYPE.date, dateFormat(face), dateGlyphs(d, 13), PW / 2, y, 1));
+  if (face.cpu) lines.push((y) => statRows(face, [STAT_ROWS[0]], y, 0, 13));
+  if (face.memory) lines.push((y) => statRows(face, [STAT_ROWS[1]], y, 0, 13));
+  const lineH = 26, gap = 14;
+  const blockH = cs.h + (lines.length ? gap + lines.length * lineH : 0);
+  const y = face.place === "top" ? 18 : Math.max(6, Math.round((PH - blockH) / 2));
+  const els = [{ ...clock, x: Math.round((PW - cs.w) / 2), y, w: cs.w, h: cs.h, align: 1, interval: 100, role: 0 }];
+  lines.forEach((make, i) => els.push(...[].concat(make(y + cs.h + gap + i * lineH))));
+  return els;
+}
+
+/** Stats standing up: the time at the top, CPU, memory and voltage in rows. */
+function statsStanding(face) {
+  const c = face.colour, d = dim(face.colour);
+  const els = [labelEl(">", c, 22, 14, 18), textEl(TYPE.clock, hoursFormat(face), timeGlyphs(c, twelve(face) ? 16 : 22), 34, 18)];
+  if (showDate(face)) els.push(textEl(TYPE.date, dateFormat(face), dateGlyphs(d, 12), 34, 52));
+  return els.concat(statRows(face, STAT_ROWS, 120, 50, 15));
+}
+
+/** The tower: the time in the digit style at the top, the CPU and memory
+ * rings stacked under it, the weekday and date at the bottom. */
+function towerStanding(face) {
+  const c = face.colour, d = dim(face.colour);
+  const g = clockGlyphs(face.style, c, PW - 20, twelve(face));
+  const clock = { type: TYPE.clock, format: hoursFormat(face), images: imagesOf(g) };
+  const cs = cellSize(clock);
+  const els = [{ ...clock, x: Math.round((PW - cs.w) / 2), y: 14, w: cs.w, h: cs.h, align: 1, interval: 100, role: 0 }];
+  const top = 14 + cs.h + 12, bottom = PH - 34;
+  const size = Math.min(90, Math.floor((bottom - top - 28) / 2));
+  const cy1 = top + size / 2, cy2 = top + size + 22 + size / 2;
+  els.push(ringEl(TYPE.cpu, c, PW / 2, cy1, size), labelEl("cpu", d, 10, PW / 2, cy1 + size / 2 + 1, 1));
+  els.push(ringEl(TYPE.memory, c, PW / 2, cy2, size), labelEl("mem", d, 10, PW / 2, cy2 + size / 2 + 1, 1));
+  return els.concat(dayLine(face, PH - 26));
+}
+
+/** The weekday and the date on one line, centred, at y, after any `first` elements. */
+function dayLine(face, y, first = []) {
+  const d = dim(face.colour), parts = [...first];
+  if (face.weekday) parts.push(weekdayEl(face, d, 13, 0, y));
+  if (showDate(face)) parts.push(textEl(TYPE.date, dateFormat(face), dateGlyphs(d, 13), 0, y));
+  const gap = 12, total = parts.reduce((s, p) => s + p.w, 0) + gap * Math.max(0, parts.length - 1);
+  let x = Math.round((PW - total) / 2);
+  for (const p of parts) {
+    p.x = x;
+    p.y = y;
+    x += p.w + gap;
+  }
+  return parts;
+}
+
+/** Digit glyphs as big as fit maxW x maxH, every digit the same width;
+ * the colon and the other characters as `others` makes them. */
+const sizedCache = new Map();
+function sizedDigits(style, colour, maxW, maxH) {
+  const id = [style, colour, maxW, maxH].join("|");
+  if (sizedCache.has(id)) return { ...sizedCache.get(id) };
+  const st = STYLES[style];
+  const fits = (px) => {
+    const c = st.draw("8", px);
+    return c.height <= maxH && trim(c).width <= maxW;
+  };
+  let lo = 4, hi = (st.maxPx ?? 10) * 4; // in quarter pixels
+  if (fits(hi / 4)) lo = hi;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (fits(mid / 4)) lo = mid;
+    else hi = mid;
+  }
+  const px = lo / 4, glyphs = {};
+  for (const ch of "0123456789:") glyphs[ch] = tint(trim(st.draw(ch, px)), colour);
+  const dw = Math.max(...[..."0123456789"].map((k) => glyphs[k].width));
+  for (const k of "0123456789") {
+    const c = canvas(dw, glyphs[k].height);
+    c.getContext("2d").drawImage(glyphs[k], Math.floor((dw - glyphs[k].width) / 2), 0);
+    glyphs[k] = c;
+  }
+  sizedCache.set(id, glyphs);
+  return { ...glyphs };
+}
+
+/** Stacked: hours on top, minutes under them, each pair as wide as the
+ * screen. The hub draws the time as one line ("12:34"), so these are two
+ * clocks: the top one's minutes run off the right edge, the bottom one's
+ * hours off the left. The colon is empty and exactly as wide as the margin,
+ * so the hidden pair starts right at the screen's edge; AM / PM are 1 px and
+ * empty. A line then stays within the hub's limit for an element (from -170
+ * to 340) while digits are at most 83 px wide. */
+function stackedStanding(face) {
+  const c = face.colour;
+  const g = sizedDigits(face.style, c, 78, 118);
+  const dw = g["0"].width, h = g["8"].height, x = Math.round((PW - 2 * dw) / 2);
+  g[":"] = canvas(PW - x - 2 * dw, h);
+  for (const ch of " APM") g[ch] = canvas(1, h);
+  const images = imagesOf(g); // shared by both clocks: stored once
+  const clock = { type: TYPE.clock, format: hoursFormat(face), images, align: 0, interval: 100, role: 0 };
+  const cs = cellSize(clock);
+  const extras = face.weekday || showDate(face) || twelve(face) ? 34 : 0, gap = 14;
+  const top = Math.max(8, Math.round((PH - (2 * h + gap + extras)) / 2));
+  const els = [
+    { ...clock, x, y: top, w: cs.w, h: cs.h },
+    { ...clock, x: 2 * x - PW, y: top + h + gap, w: cs.w, h: cs.h },
+  ];
+  return extras ? els.concat(dayLine(face, top + 2 * h + gap + 16, twelve(face) ? [ampmEl(c, 13)] : [])) : els;
+}
+
+/** AM / PM on its own: a third clock whose digits, colon and space are empty
+ * 1 px pictures, so only the letters show, and it can go anywhere. */
+function ampmEl(colour, px) {
+  const g = {};
+  for (const ch of "0123456789: ") g[ch] = canvas(1, px * 1.3);
+  for (const ch of "APM") g[ch] = tint(trim(textGlyph(ch, px), 0), colour);
+  const el = { type: TYPE.clock, format: 2, images: imagesOf(g), align: 0, interval: 100, role: 0, x: 0, y: 0 };
+  return { ...el, ...cellSize(el) };
+}
+
+// ---------- the column: a lying-down face with every character turned ----------
+// One digit under another can't be a standing face (a line may only run
+// 170 px past each edge), so the column is a normal 320 x 170 face whose
+// pictures are turned a quarter: the hub's line, left to right, reads top to
+// bottom once the hub stands on its side with the USB-C input at the bottom.
+
+/** A picture turned a quarter anticlockwise (it reads upright on the standing hub). */
+function turn(c) {
+  const out = canvas(c.height, c.width), g = out.getContext("2d");
+  g.translate(0, c.width);
+  g.rotate(-Math.PI / 2);
+  g.drawImage(c, 0, 0);
+  return out;
+}
+
+/** Trims empty rows at the top and bottom (keeps the width). */
+function trimRows(c, pad = 0) {
+  const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+  let top = c.height, bottom = -1;
+  for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3] > 8) { top = Math.min(top, y); bottom = Math.max(bottom, y); }
+  if (bottom < top) return c;
+  const out = canvas(c.width, bottom - top + 1 + pad * 2);
+  out.getContext("2d").drawImage(c, 0, pad - top);
+  return out;
+}
+
+/** An element laid out on the standing screen (px, py: its top left there),
+ * with turned pictures, placed where the lying-down face needs it. */
+function turnedEl(el, px, py) {
+  const s = cellSize(el); // in lying-down terms: w runs down the standing screen
+  return { ...el, x: Math.round(py), y: Math.round(PW - px - s.h), w: s.w, h: s.h };
+}
+
+function columnFace(face) {
+  const c = face.colour, d = dim(face.colour), side = showDate(face);
+  // upright glyphs first, as big as four fit down the screen
+  const colonH = 22, gapY = 10, foot = face.weekday ? 30 : 0;
+  const maxH = Math.floor((PH - 16 - foot - colonH - 4 * gapY) / 4);
+  const up = sizedDigits(face.style, c, side ? 104 : 122, maxH);
+  const glyphs = {};
+  for (const k of "0123456789") {
+    const t = trimRows(up[k]);
+    const cell = canvas(t.width, t.height + gapY);
+    cell.getContext("2d").drawImage(t, 0, 0);
+    glyphs[k] = turn(cell);
+  }
+  // the colon: two dots side by side
+  const cc = canvas(up["0"].width, colonH), cg = cc.getContext("2d"), dot = 6;
+  cg.fillStyle = c;
+  cg.shadowColor = c;
+  cg.shadowBlur = 5;
+  for (const sx of [-1, 1]) cg.fillRect(Math.round(cc.width / 2 + sx * 9 - dot / 2), Math.round((colonH - gapY - dot) / 2), dot, dot);
+  glyphs[":"] = turn(cc);
+  // 12 hours: AM / PM small at the end of the column
+  for (const ch of " APM") glyphs[ch] = turn(tint(trim(textGlyph(ch, 15), 1), d));
+  const clock = { type: TYPE.clock, format: hoursFormat(face), images: imagesOf(glyphs), align: 1, interval: 100, role: 0 };
+  const len = cellSize(clock).w, colW = up["0"].width;
+  const top = Math.max(8, Math.round((PH - foot - len) / 2));
+  const cx = side ? Math.round((PW - 26 - colW) / 2) : Math.round((PW - colW) / 2);
+  const els = [turnedEl(clock, cx, top)];
+  if (side) {
+    // the date down the right edge, one character under another
+    const dg = {};
+    for (const ch of "0123456789-") dg[ch] = turn(tint(trim(textGlyph(ch, 14), 1), d));
+    const date = { type: TYPE.date, format: dateFormat(face), images: imagesOf(dg), align: 1, interval: 100, role: 0 };
+    const ds = cellSize(date);
+    els.push(turnedEl(date, PW - 10 - ds.h, top + Math.round((len - ds.w) / 2)));
+  }
+  if (face.weekday) {
+    const wd = weekdayEl(face, d, 16, 0, 0);
+    wd.images = wd.images.map((i) => ({ ...i, canvas: turn(i.canvas) }));
+    els.push(turnedEl(wd, Math.round((PW - wd.w) / 2), PH - 26));
+  }
+  return els;
+}
+
+/** Clock + stats standing up: the time big, the date, then the rows. */
+function clockStatsStanding(face) {
+  const c = face.colour, d = dim(face.colour);
+  const g = clockGlyphs(face.style, c, PW - 14, twelve(face));
+  const clock = { type: TYPE.clock, format: hoursFormat(face), images: imagesOf(g) };
+  const cs = cellSize(clock);
+  const y = face.place === "top" ? 18 : 40;
+  const els = [{ ...clock, x: Math.round((PW - cs.w) / 2), y, w: cs.w, h: cs.h, align: 1, interval: 100, role: 0 }];
+  let next = y + cs.h + 12;
+  if (showDate(face)) {
+    els.push(textEl(TYPE.date, dateFormat(face), dateGlyphs(d, 12), PW / 2, next, 1));
+    next += 22;
+  }
+  return els.concat(statRows(face, STAT_ROWS, Math.max(next + 26, 190), 36, 14));
+}
+
+const STANDING = { stacked: stackedStanding, column: columnFace, tower: towerStanding, clock: clockStanding, stats: statsStanding, clockstats: clockStatsStanding };
+
+/** The designs for the hub standing up, with what each one is. */
+export const STANDING_TEMPLATES = {
+  stacked: { label: "stacked", note: "Hours on top, minutes under them, each pair as wide as the screen, with the weekday and date under it if you like." },
+  column: { label: "column", note: "One digit under another, the colon as two dots side by side, the date down the side. Stand the hub with its USB-C input at the bottom." },
+  tower: { label: "tower", note: "The time at the top, the CPU and memory rings stacked under it, the weekday and date at the bottom." },
+  clock: { label: "clock", note: "The time across, with the weekday, date, CPU and memory one under another." },
+  stats: FACE_TEMPLATES.stats,
+  clockstats: FACE_TEMPLATES.clockstats,
+};
+
+/** The designs there are for the hub lying down (as it sits) or standing up. */
+export function templatesFor(standing) {
+  return standing ? STANDING_TEMPLATES : FACE_TEMPLATES;
+}
+
 /** The first face: a clock in a digit style with a line of extras under it. */
 function clockFace(face, els) {
   const g = clockGlyphs(face.style, face.colour, 300, twelve(face));
@@ -606,10 +933,37 @@ function cellSize(el) {
   return { w: cells(el).reduce((s, c) => s + c.w, 0), h: Math.max(...el.images.map((i) => i.canvas.height)) };
 }
 
-/** Draws a face the way the hub will (for the preview). */
+/** Draws a face the way the hub will (for the preview). A standing face is
+ * drawn upright at its own size, then fitted into the canvas it's given. */
+const standingCanvas = typeof document === "undefined" ? null : canvas(170, 320);
+const turnedCanvas = typeof document === "undefined" ? null : canvas(170, 320);
 export function preview(ctx, els, now = new Date(), frame = 0) {
+  let [w, h] = els.size || [320, 170];
+  if (!els.turned && w === ctx.canvas.width && h === ctx.canvas.height) return drawEls(ctx, els, now, frame, w, h);
+  let off = standingCanvas;
+  off.width = w;
+  off.height = h;
+  drawEls(off.getContext("2d"), els, now, frame, w, h);
+  if (els.turned) {
+    // a column face: the lying-down picture turned back a quarter, as the standing hub shows it
+    const t = turnedCanvas, g = t.getContext("2d");
+    t.width = h;
+    t.height = w;
+    g.translate(h, 0);
+    g.rotate(Math.PI / 2);
+    g.drawImage(off, 0, 0);
+    off = t;
+    [w, h] = [h, w];
+  }
+  const W = ctx.canvas.width, H = ctx.canvas.height, k = Math.min(W / w, H / h);
   ctx.fillStyle = "#000";
-  ctx.fillRect(0, 0, 320, 170);
+  ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(off, Math.round((W - w * k) / 2), Math.round((H - h * k) / 2), Math.round(w * k), Math.round(h * k));
+}
+
+function drawEls(ctx, els, now, frame, W, H) {
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, W, H);
   const p = (n) => String(n).padStart(2, "0");
   for (const e of els) {
     if (e.type === TYPE.image) {
@@ -660,9 +1014,14 @@ const HEADER = 64, ELEMENT = 32, IMAGE = 16, MAX_BYTES = 1572848;
 
 /** The HMFACE1 file for the elements. */
 export function encode(els, name = "hubtty") {
-  const json = new TextEncoder().encode(JSON.stringify({ version: 1, name, author: "hubtty", width: 320, height: 170 }));
-  const images = [];
-  for (const e of els)
+  const [width, height] = els.size || [320, 170];
+  const json = new TextEncoder().encode(JSON.stringify({ version: 1, name, author: "hubtty", width, height }));
+  // elements may share one list of pictures (the stacked clock does): it is
+  // stored once and both point at it
+  const images = [], firstOf = new Map();
+  for (const e of els) {
+    if (firstOf.has(e.images)) continue;
+    firstOf.set(e.images, images.length);
     for (const im of e.images) {
       const c = im.canvas, d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
       const bytes = new Uint8Array(c.width * c.height * 3);
@@ -674,6 +1033,7 @@ export function encode(els, name = "hubtty") {
       }
       images.push({ code: im.code, w: c.width, h: c.height, bytes });
     }
+  }
   if (images.length > 512) throw new Error("too many images in this face");
   const elOff = HEADER, imgOff = elOff + els.length * ELEMENT, jsonOff = imgOff + images.length * IMAGE;
   const size = jsonOff + json.length + images.reduce((s, i) => s + i.bytes.length, 0);
@@ -683,8 +1043,8 @@ export function encode(els, name = "hubtty") {
   v.setUint16(8, 1, true);
   v.setUint16(10, HEADER, true);
   v.setUint32(12, size, true);
-  v.setUint16(20, 320, true);
-  v.setUint16(22, 170, true);
+  v.setUint16(20, width, true);
+  v.setUint16(22, height, true);
   v.setUint16(24, els.length, true);
   v.setUint16(26, images.length, true);
   v.setUint32(28, elOff, true);
@@ -694,7 +1054,17 @@ export function encode(els, name = "hubtty") {
   v.setUint32(44, 0x000000, true); // background colour
   f[48] = 80;
   f.set(json, jsonOff);
-  let data = jsonOff + json.length, idx = 0;
+  let data = jsonOff + json.length;
+  images.forEach((im, idx) => {
+    const t = imgOff + idx * IMAGE;
+    v.setUint16(t, im.code, true);
+    v.setUint16(t + 2, im.w, true);
+    v.setUint16(t + 4, im.h, true);
+    v.setUint32(t + 8, data, true);
+    v.setUint32(t + 12, im.bytes.length, true);
+    f.set(im.bytes, data);
+    data += im.bytes.length;
+  });
   els.forEach((e, n) => {
     const o = elOff + n * ELEMENT;
     f[o] = e.type;
@@ -705,22 +1075,12 @@ export function encode(els, name = "hubtty") {
     else f[o + 22] = e.role || 2;
     v.setInt16(o + 4, e.x, true);
     v.setInt16(o + 6, e.y, true);
-    [e.w, e.h, idx, e.images.length, e.interval].forEach((x, i) => v.setUint16(o + 8 + 2 * i, x, true));
+    [e.w, e.h, firstOf.get(e.images), e.images.length, e.interval].forEach((x, i) => v.setUint16(o + 8 + 2 * i, x, true));
     if (e.ring) {
       // cpu/memory as a ring gauge: its colour as RGB565, then the hub's marker "GR"
       const n = parseInt(e.ring.slice(1), 16);
       v.setUint16(o + 18, (((n >> 16) & 255) >> 3 << 11) | (((n >> 8) & 255) >> 2 << 5) | ((n & 255) >> 3), true);
       v.setUint16(o + 20, 21063, true);
-    }
-    for (let k = 0; k < e.images.length; k++, idx++) {
-      const im = images[idx], t = imgOff + idx * IMAGE;
-      v.setUint16(t, im.code, true);
-      v.setUint16(t + 2, im.w, true);
-      v.setUint16(t + 4, im.h, true);
-      v.setUint32(t + 8, data, true);
-      v.setUint32(t + 12, im.bytes.length, true);
-      f.set(im.bytes, data);
-      data += im.bytes.length;
     }
   });
   v.setUint32(16, crc32(f.subarray(20)), true);

@@ -767,6 +767,29 @@ mod live_tests {
         }
     }
 
+    /// Puts a face on the hub, shows it, and sends the real time, CPU and
+    /// memory for a minute:
+    /// HUBTTY_FACE=path cargo test --lib live_show_face -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn live_show_face() {
+        let face = std::fs::read(std::env::var("HUBTTY_FACE").expect("HUBTTY_FACE")).unwrap();
+        let _sender = crate::status::Sender::start(true, true, false, false, Default::default());
+        let hub = super::Hub::start();
+        for _ in 0..40 {
+            if hub.snapshot().info.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        println!("upload: {:?}", hub.send_face(face));
+        println!("show face: {:?}", hub.switch_page(super::PAGE_FACE));
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        for l in hub.snapshot().log.iter().rev().take(10) {
+            println!("log: {l}");
+        }
+    }
+
     /// Sends a test watch face and then status reports with chosen numbers,
     /// to see how the hub draws CPU, memory and the weekday (can they carry
     /// other things, like which ports are in use?).

@@ -64,7 +64,7 @@ Raw frames, 320 × 170 pixels each, RGB565 little-endian, top to bottom, frame a
 | 10 | 2 | header size, 64 |
 | 12 | 4 | total size |
 | 16 | 4 | CRC-32 of bytes 20..end |
-| 20 | 2+2 | width, height (320 × 170) |
+| 20 | 2+2 | width, height: 320 × 170, or 170 × 320 for a face drawn standing up (the hub on its side) |
 | 24 | 2 | element count |
 | 26 | 2 | image count |
 | 28 | 4 | elements offset (64) |
@@ -78,7 +78,9 @@ Elements, 32 bytes each: `type u8` (1 clock, 2 date, 3 temperature, 4 weather, 5
 
 Images, 16 bytes each: `code u16` (a character code for text glyphs; the frame index for pictures), `w u16`, `h u16`, 2 spare, `offset u32`, `length u32`. Pixels are 3 bytes each: RGB565 little-endian, then alpha. Text glyphs are drawn already coloured. Clock formats: 0 `HH:mm`, 1 `HH:mm:ss`, 2 `hh:mm AM`. Date formats: 0 `YYYY-MM-DD`, 1 `DD-MM-YYYY`, 2 `MM-DD`, 3 `MM/DD`, 4 `YYYY/MM/DD`.
 
-Faces must stay under 1,572,848 bytes and 512 images.
+Faces must stay under 1,572,848 bytes, 16 elements and 512 images. The hub checks the header before showing a face: magic, version 1, header size 64, total size, the CRC, 320 × 170 or 170 × 320, at most 16 elements and 512 images, and the tables where the header says. A standing face (170 × 320, tried on 1.3.2, 2026-12-02) is laid out in its own upright coordinates, and the hub draws it upright when stood on its side; the JSON says the same width and height.
+
+An element may run past the screen: the hub allows x from -width to 2 x width (and the same for y), and cuts off what is outside (tried 2026-12-02). hubtty's stacked clock uses this: two clocks, one with its minutes off the right edge and one with its hours off the left, so hours sit above minutes. An element narrower than its text draws nothing, so cutting only works at the screen's edge. Elements may also share their pictures (the same first image and count), which stores them once.
 
 How the hub draws the live numbers (tried on 1.3.2, 2026-11-30, with a test face and chosen status reports; `live_port_test` in `src-tauri/src/hub.rs`):
 

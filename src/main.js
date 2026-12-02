@@ -168,6 +168,8 @@ addEventListener("drop", async (e) => {
 // ---------- the clock ----------
 const F = { ...face.DEFAULT_FACE, ...JSON.parse(localStorage.getItem("hubtty:face") || "null") };
 const saveFace = () => localStorage.setItem("hubtty:face", JSON.stringify(F));
+// a design that isn't offered the way the hub sits (one renamed or dropped)
+if (!(F.template in face.templatesFor(F.standing))) F.template = F.standing ? "stacked" : "clock";
 // clocks saved before centring was the default sat at the top: centre them once
 if (!localStorage.getItem("hubtty:centred")) {
   F.place = "centre";
@@ -186,7 +188,9 @@ function faceBackground() {
 }
 function drawFace() {
   faceEls = face.layout(F, faceBackground());
-  for (const k of Object.keys(face.FACE_TEMPLATES)) designEls[k] = face.layout({ ...F, template: k }, []);
+  for (const k of Object.keys(face.templatesFor(F.standing))) designEls[k] = face.layout({ ...F, template: k }, []);
+  // the power page always lies down (its pads are where the hub's ports are)
+  designEls.power = face.layout({ ...F, template: "power", standing: false }, []);
 }
 
 // ---------- the page panel ----------
@@ -201,24 +205,30 @@ const stockNote = `<p class="note">Changes here go to the hub straight away.</p>
 
 function panel(p) {
   if (p.id === "clock") {
-    const digits = F.template === "clock" || F.template === "clockstats";
+    const up = !!F.standing;
+    const digits = ["clock", "clockstats"].includes(F.template) || (up && ["stacked", "column", "tower"].includes(F.template));
+    const extras = up ? { stacked: ["weekday"], column: ["weekday"], tower: ["weekday"], clock: ["weekday", "cpu", "memory"] }[F.template] : F.template === "clock" ? ["weekday", "cpu", "memory"] : null;
+    const shape = up ? 'width="170" height="320"' : 'width="320" height="170"';
     return `
     <h1>Clock</h1><p>The hub's clock page. Pick a design and a colour, then put it on the hub.</p>
-    <div class="big"><canvas id="big" width="320" height="170"></canvas><div class="cap" id="cap"></div></div>
+    <div class="big"><canvas id="big" ${shape}${up ? ' class="standing"' : ""}></canvas><div class="cap" id="cap"></div></div>
+    <h2>the hub</h2>
+    <div class="row"><span>it sits</span>${choice("orient", [["lying", "lying down"], ["standing", "standing up"]], up ? "standing" : "lying")}</div>
+    ${up ? `<p class="note">For the hub stood on its side: designs drawn upright, made for the tall screen.</p>` : ""}
     <h2>design</h2>
-    <div class="cards">${Object.entries(face.FACE_TEMPLATES).map(([k, t]) => `<button class="card" data-design="${k}" aria-pressed="${k === F.template}"><canvas width="320" height="170"></canvas>${t.label}</button>`).join("")}</div>
-    <p class="note">${face.FACE_TEMPLATES[F.template].note}</p>
-    ${digits ? `<h2>position</h2><div class="row"><span>on the screen</span>${choice("place", F.template === "clock" ? [["centre", "centred"], ["top", "near the top"], ["left", "on the left"]] : [["centre", "centred"], ["top", "near the top"]], F.place === "left" && F.template !== "clock" ? "centre" : F.place)}</div>` : ""}
+    <div class="cards${up ? " standing" : ""}">${Object.entries(face.templatesFor(up)).map(([k, t]) => `<button class="card" data-design="${k}" aria-pressed="${k === F.template}"><canvas ${shape}></canvas>${t.label}</button>`).join("")}</div>
+    <p class="note">${face.templatesFor(up)[F.template]?.note || ""}</p>
+    ${digits && !up ? `<h2>position</h2><div class="row"><span>on the screen</span>${choice("place", F.template === "clock" && !up ? [["centre", "centred"], ["top", "near the top"], ["left", "on the left"]] : [["centre", "centred"], ["top", "near the top"]], F.place === "left" && (F.template !== "clock" || up) ? "centre" : F.place)}</div>` : ""}
     <h2>colour</h2>
     <div>${["#33ff99", "#ffb347", "#9fd8ff", "#ff78cd", "#ffffff"].map((c) => `<button class="sw" data-colour="${c}" style="background:${c}" aria-pressed="${c === F.colour}" title="${c}"></button>`).join("")}<input type="color" id="custom" value="${F.colour}" title="any colour"></div>
     <h2>time and date</h2>
     <div class="row"><span>hours</span>${choice("hours", [["24", "24 hours (18:30)"], ["12", "12 hours (6:30 PM)"]], F.hours)}</div>
     <div class="row"><span>date</span><span><button class="check" data-flag="date">show the date</button></span></div>
     <div class="row"><span>date looks like</span>${choice("datefmt", [["ymd", "2026-11-29"], ["dmy", "29-11-2026"]], F.date === "dmy" || F.dateStyle === "dmy" ? "dmy" : "ymd")}</div>
-    ${F.template === "clock" ? `<div class="row"><span>also under the time</span><span class="choices"><button class="check" data-flag="weekday">weekday</button><button class="check" data-flag="cpu">cpu</button><button class="check" data-flag="memory">memory</button></span></div>` : ""}
+    ${extras ? `<div class="row"><span>also show</span><span class="choices">${extras.map((k) => `<button class="check" data-flag="${k}">${k}</button>`).join("")}</span></div>` : ""}
     ${digits ? `<h2>digits</h2><div class="cards">${Object.entries(face.STYLES).map(([k, s]) => `<button class="card" data-digits="${k}" aria-pressed="${k === F.style}"><canvas width="320" height="170"></canvas>${s.label}</button>`).join("")}</div>` : ""}
     <h2>layout</h2>
-    <div class="row"><span>behind it</span>${choice("behind", [["loop", "your animation, dimmed"], ["still", "a still of it"], ["black", "black"]], F.behind)}</div>
+    ${up ? `<p class="note">Standing up, the clock is on black (your animation is a lying-down picture).</p>` : `<div class="row"><span>behind it</span>${choice("behind", [["loop", "your animation, dimmed"], ["still", "a still of it"], ["black", "black"]], F.behind)}</div>`}
     <h2>on the hub</h2>
     ${showRow(p)}
     <div class="actions"><button class="btn go" data-send="clock">put this clock on the hub</button>${nowBtn}<span class="note" id="sendnote">takes under a minute · the hub then shows it</span></div>`;
@@ -297,6 +307,12 @@ function render() {
       if (F.date !== "off") F.date = v;
       saveFace();
       drawFace();
+    } else if (key === "orient") {
+      F.standing = v === "standing";
+      if (!(F.template in face.templatesFor(F.standing))) F.template = F.standing ? "stacked" : "clock";
+      saveFace();
+      drawFace();
+      render();
     } else if (key in F && current === "clock") {
       F[key] = v;
       saveFace();
@@ -424,7 +440,7 @@ function updatePanel() {
     } catch (e) {
       size = " · " + e.message;
     }
-    $("#cap").textContent = `how it will look${F.behind !== "black" && !G.frames.length ? " · pick an animation to see it behind" : ""}${size}`;
+    $("#cap").textContent = `how it will look${!F.standing && F.behind !== "black" && !G.frames.length ? " · pick an animation to see it behind" : ""}${size}`;
   }
   if (current === "anim") {
     const n = Math.min(G.count, G.frames.length);
@@ -460,6 +476,7 @@ async function sendClock() {
 /** Puts hubtty's own power page (the power face) on the hub, keeping the clock's other choices. */
 async function sendPower() {
   F.template = "power";
+  F.standing = false;
   saveFace();
   drawFace();
   return sendClock();
