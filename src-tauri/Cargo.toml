@@ -1,6 +1,6 @@
 [package]
 name = "hubtty"
-version = "0.1.1"
+version = "0.1.2"
 description = "A local controller for the HM Lab HubX's screen"
 authors = ["Mohammad Wajih"]
 license = "MIT"

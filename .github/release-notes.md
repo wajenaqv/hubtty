@@ -1,7 +1,7 @@
-## What's new in 0.1.1
+## What's new in 0.1.2
 
-- **Much lighter window:** the previews are drawn about ten times a second instead of on every screen refresh, and not at all while the window is minimised (about 1% of a core minimised, was over a whole core).
-- **Install with one line** in PowerShell, without the "Windows protected your PC" warning (below).
+- **Clocks for the hub standing up.** On the Clock page, choose how the hub sits. Standing on its side, it gets faces made for the tall screen: **stacked** (hours over minutes, big), **column** (one digit under another, the date down the side), **tower** (the time over the CPU and memory rings), and upright versions of clock, stats and clock + stats. The faces you have lying down stay as they are.
+- **Three new digit styles:** mono, shadow and segments, smooth and glowing, for any clock.
 
 ## What hubtty does
 
