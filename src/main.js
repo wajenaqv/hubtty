@@ -1,7 +1,8 @@
-// hubtty's window: one screen built around the hub. The hub's pages are
-// listed on the left in the order tilting goes through them; the chosen page
-// is shown big with only its own options and one button. The hub itself is
-// driven from Rust (src-tauri).
+// hubtty's window: a header that stays put (the hub's status and the page's
+// main button), a sidebar of what you make for the hub (Face: the hub's one
+// design slot, where every clock and the power board go; Animation; Player),
+// Hub pages (the pages the hub draws itself, in tilt order, as one list) and
+// Settings. The hub itself is driven from Rust (src-tauri).
 
 import "@fontsource/jetbrains-mono/500.css";
 import "@fontsource/jetbrains-mono/700.css";
@@ -33,13 +34,31 @@ const PAGES = [
   { id: "anim", p: 4, name: "Animation", sub: "your moving picture" },
   { id: "player", p: 7, name: "Player", sub: "what's playing", bg: 4 },
   { id: "spectrum", p: 5, name: "Spectrum", sub: "music bars", bg: 8 },
-  { id: "clock", p: 3, name: "Clock", sub: "your clock design", bg: 16 },
+  { id: "clock", p: 3, name: "Face", sub: "your design", bg: 16 },
   { id: "answers", p: 6, name: "Answers", sub: "book of answers" },
 ];
+const pageOf = (id) => PAGES.find((x) => x.id === id);
 // the hub's spectrum styles, 1..5 (HM's names: continuous, VU meter, bar,
 // character animation, symmetric)
 const SPECTRA = ["continuous", "vu meter", "bars", "character", "symmetric"];
-let current = localStorage.getItem("hubtty:page") || "clock";
+
+// ---------- the window's own pages (the sidebar) ----------
+// What you make for the hub (Face: the hub's one design slot, where every
+// clock and the power board go; Animation; Player), then the pages the hub
+// draws itself as one list (Hub pages), then Settings at the bottom.
+const NAV = [
+  { id: "face", name: "Face" },
+  { id: "anim", name: "Animation" },
+  { id: "player", name: "Player" },
+  { id: "hub", name: "Hub pages" },
+];
+// pages of the window before this layout (2026-12-02)
+const OLD_PAGES = { clock: "face", power: "face", spectrum: "hub", answers: "hub" };
+let current = (() => {
+  const saved = localStorage.getItem("hubtty:page") || "face";
+  const id = OLD_PAGES[saved] ?? saved;
+  return id === "settings" || NAV.some((n) => n.id === id) ? id : "face";
+})();
 
 // ---------- state from the app ----------
 let app = null;
@@ -75,18 +94,14 @@ async function refresh() {
       ? `<span class="warn">${h.problem}</span>`
       : "looking for the hub…";
   $("#status").classList.toggle("off", !conn);
-  for (const p of PAGES) {
-    const on = isOn(p);
-    p.el.classList.toggle("off", !on);
-    p.el.querySelector(".state").innerHTML = (p.id === "power" && ownPower() ? "hubtty's circuit" : on ? p.sub : "off") + (h?.page === p.p ? ' · <span class="live">on screen</span>' : "");
-  }
+  updateNav();
   updatePanel();
   updateSettings();
 }
 setInterval(refresh, 700);
 const isOn = (p) => p.always || !look() || !!(look().pages & (1 << p.p));
 /** hubtty's power face stands in for the hub's own Power page (which is off) */
-const ownPower = () => !!look() && !(look().pages & (1 << 2)) && F.template === "power";
+const ownPower = () => !!look() && !(look().pages & (1 << 2)) && onHub === "power";
 
 /** Changes the hub's look and sends it straight away. */
 async function changeLook(edit) {
@@ -104,18 +119,41 @@ async function changeLook(edit) {
   }
 }
 
-// ---------- the page list ----------
-for (const p of PAGES) {
+// ---------- the sidebar ----------
+function go(id) {
+  current = id;
+  localStorage.setItem("hubtty:page", current);
+  render();
+  $("#scroll").scrollTop = 0;
+}
+for (const n of NAV) {
   const b = document.createElement("button");
-  b.className = "pg";
-  b.innerHTML = `<canvas width="320" height="170"></canvas><span><b>${p.name}</b><small class="state"></small></span>`;
-  b.addEventListener("click", () => {
-    current = p.id;
-    localStorage.setItem("hubtty:page", current);
-    render();
-  });
-  p.el = b;
-  $("#pagelist").append(b);
+  b.className = "it";
+  b.innerHTML = `<canvas width="320" height="170"></canvas><span><b>${n.name}</b><small class="state"></small></span>`;
+  b.addEventListener("click", () => go(n.id));
+  n.el = b;
+  $("#nav").append(b);
+}
+$("#nav-settings").addEventListener("click", () => go("settings"));
+
+/** A design's name ("clock", "power board", …) */
+const designLabel = (k) => face.templatesFor(F.standing)[k]?.label ?? face.FACE_TEMPLATES[k]?.label ?? face.STANDING_TEMPLATES[k]?.label ?? k;
+/** What each sidebar item is doing now */
+function updateNav() {
+  const h = hub(), l = look();
+  const live = (page) => (h?.page === page ? ' · <span class="live">on screen</span>' : "");
+  const n = Math.min(G.count, G.frames.length);
+  const sub = {
+    face: (onHub ? designLabel(onHub) : "your design") + live(3),
+    anim: (G.frames.length ? `${G.name} · ${n} frames` : "no picture yet") + live(4),
+    player: (playerpreview.LAYOUTS.find(([k]) => k === playerLook().layout)?.[1] ?? "what's playing") + live(7),
+    hub: l ? `${PAGES.filter(isOn).length} of ${PAGES.length} when you tilt` : "which pages tilting shows",
+  };
+  for (const it of NAV) {
+    it.el.toggleAttribute("aria-current", it.id === current);
+    it.el.querySelector(".state").innerHTML = sub[it.id];
+  }
+  $("#nav-settings").toggleAttribute("aria-current", current === "settings");
 }
 
 // ---------- the animation ----------
@@ -160,8 +198,7 @@ addEventListener("drop", async (e) => {
   e.preventDefault();
   const f = e.dataTransfer.files[0];
   if (!f) return;
-  current = "anim";
-  render();
+  go("anim");
   loadPicture(await f.arrayBuffer(), f.type || "image/gif", f.name);
 });
 
@@ -176,6 +213,10 @@ if (!localStorage.getItem("hubtty:centred")) {
   saveFace();
   localStorage.setItem("hubtty:centred", "1");
 }
+// the design that's on the hub (the last one sent from here); the face being
+// edited (F.template) can be another one until it's put on the hub
+let onHub = localStorage.getItem("hubtty:onhub") || (F.template === "power" ? "power" : null);
+let sendingDesign = null;
 let faceEls = [], designEls = {};
 // each digit style on its own (just the time), for its card; filled in one
 // card a frame (a style costs about 0.1 s the first time)
@@ -193,50 +234,48 @@ function drawFace() {
   designEls.power = face.layout({ ...F, template: "power", standing: false }, []);
 }
 
-// ---------- the page panel ----------
+// ---------- the pages ----------
 const choice = (key, opts, value) => `<span class="choices" data-key="${key}">${opts.map(([v, l]) => `<button class="choice" data-v="${v}" aria-pressed="${String(value) === String(v)}">${l}</button>`).join("")}</span>`;
-const showRow = (p) => p.always
-  ? `<p class="note">Power is the hub's home page, so it's always on.</p>`
-  : `<div class="row"><span>show this page</span><span><button class="check" data-show>include it when I tilt the hub</button></span></div>`;
-const bgRow = (p) => `<div class="row"><span>background</span><span><button class="check" data-bg>your animation</button></span></div>
-  <p class="note">It shows the animation you put on the hub. Make it "darker" there so the hub's text stays easy to read.</p>`;
-const nowBtn = `<button class="btn" data-now>show it on the hub now</button>`;
-const stockNote = `<p class="note">Changes here go to the hub straight away.</p>`;
+const big = (shape = 'width="320" height="170"', cls = "") => `<div class="big"><canvas id="big" ${shape}${cls ? ` class="${cls}"` : ""}></canvas><div class="cap" id="cap"></div></div>`;
+const hubLink = `<p class="note">Whether the hub shows it when you tilt, and what's behind it: <button class="btn" data-go="hub">hub pages</button></p>`;
 
-function panel(p) {
-  if (p.id === "clock") {
-    const up = !!F.standing;
+function panel(id) {
+  if (id === "face") {
+    const up = !!F.standing, isPower = F.template === "power";
     const digits = ["clock", "clockstats"].includes(F.template) || (up && ["stacked", "column", "tower"].includes(F.template));
     const extras = up ? { stacked: ["weekday"], column: ["weekday"], tower: ["weekday"], clock: ["weekday", "cpu", "memory"] }[F.template] : F.template === "clock" ? ["weekday", "cpu", "memory"] : null;
     const shape = up ? 'width="170" height="320"' : 'width="320" height="170"';
+    const colour = `<h2>colour</h2>
+    <div>${["#33ff99", "#ffb347", "#9fd8ff", "#ff78cd", "#ffffff"].map((c) => `<button class="sw" data-colour="${c}" style="background:${c}" aria-pressed="${c === F.colour}" title="${c}"></button>`).join("")}<input type="color" id="custom" value="${F.colour}" title="any colour"></div>`;
     return `
-    <h1>Clock</h1><p>The hub's clock page. Pick a design and a colour, then put it on the hub.</p>
-    <div class="big"><canvas id="big" ${shape}${up ? ' class="standing"' : ""}></canvas><div class="cap" id="cap"></div></div>
+    <p class="lead">The hub has one place for a design of yours: every clock and the power board go there. The one you put on the hub replaces the one before.</p>
+    ${big(shape, up ? "standing" : "")}
     <h2>the hub</h2>
     <div class="row"><span>it sits</span>${choice("orient", [["lying", "lying down"], ["standing", "standing up"]], up ? "standing" : "lying")}</div>
     ${up ? `<p class="note">For the hub stood on its side: designs drawn upright, made for the tall screen.</p>` : ""}
     <h2>design</h2>
-    <div class="cards${up ? " standing" : ""}">${Object.entries(face.templatesFor(up)).map(([k, t]) => `<button class="card" data-design="${k}" aria-pressed="${k === F.template}"><canvas ${shape}></canvas>${t.label}</button>`).join("")}</div>
+    <div class="cards${up ? " standing" : ""}">${Object.entries(face.templatesFor(up)).map(([k, t]) => `<button class="card" data-design="${k}" aria-pressed="${k === F.template}"><canvas ${k === "power" ? 'width="320" height="170"' : shape}></canvas>${t.label}${k === onHub ? "<small>on the hub</small>" : ""}</button>`).join("")}</div>
     <p class="note">${face.templatesFor(up)[F.template]?.note || ""}</p>
+    ${isPower ? `${colour}
+    <h2>ports</h2>
+    <p class="note" id="portsline">${portsLine()}</p>
+    <p class="note">On the hub it switches the hub's own Power page off (turn that back on in <button class="btn" data-go="hub">hub pages</button>). The hub only shows it while hubtty is running; with hubtty closed it shows your animation. The hub doesn't say how much power each port gives, so this shows which ports are in use, from what Windows sees.</p>` : `
     ${digits && !up ? `<h2>position</h2><div class="row"><span>on the screen</span>${choice("place", F.template === "clock" && !up ? [["centre", "centred"], ["top", "near the top"], ["left", "on the left"]] : [["centre", "centred"], ["top", "near the top"]], F.place === "left" && (F.template !== "clock" || up) ? "centre" : F.place)}</div>` : ""}
-    <h2>colour</h2>
-    <div>${["#33ff99", "#ffb347", "#9fd8ff", "#ff78cd", "#ffffff"].map((c) => `<button class="sw" data-colour="${c}" style="background:${c}" aria-pressed="${c === F.colour}" title="${c}"></button>`).join("")}<input type="color" id="custom" value="${F.colour}" title="any colour"></div>
+    ${colour}
     <h2>time and date</h2>
     <div class="row"><span>hours</span>${choice("hours", [["24", "24 hours (18:30)"], ["12", "12 hours (6:30 PM)"]], F.hours)}</div>
     <div class="row"><span>date</span><span><button class="check" data-flag="date">show the date</button></span></div>
     <div class="row"><span>date looks like</span>${choice("datefmt", [["ymd", "2026-11-29"], ["dmy", "29-11-2026"]], F.date === "dmy" || F.dateStyle === "dmy" ? "dmy" : "ymd")}</div>
     ${extras ? `<div class="row"><span>also show</span><span class="choices">${extras.map((k) => `<button class="check" data-flag="${k}">${k}</button>`).join("")}</span></div>` : ""}
     ${digits ? `<h2>digits</h2><div class="cards">${Object.entries(face.STYLES).map(([k, s]) => `<button class="card" data-digits="${k}" aria-pressed="${k === F.style}"><canvas width="320" height="170"></canvas>${s.label}</button>`).join("")}</div>` : ""}
-    <h2>layout</h2>
-    ${up ? `<p class="note">Standing up, the clock is on black (your animation is a lying-down picture).</p>` : `<div class="row"><span>behind it</span>${choice("behind", [["loop", "your animation, dimmed"], ["still", "a still of it"], ["black", "black"]], F.behind)}</div>`}
-    <h2>on the hub</h2>
-    ${showRow(p)}
-    <div class="actions"><button class="btn go" data-send="clock">put this clock on the hub</button>${nowBtn}<span class="note" id="sendnote">takes under a minute · the hub then shows it</span></div>`;
+    <h2>behind it</h2>
+    ${up ? `<p class="note">Standing up, the clock is on black (your animation is a lying-down picture).</p>` : `<div class="row"><span>behind it</span>${choice("behind", [["loop", "your animation, dimmed"], ["still", "a still of it"], ["black", "black"]], F.behind)}</div>`}`}
+    ${hubLink}`;
   }
-  if (p.id === "anim") {
+  if (id === "anim") {
     return `
-    <h1>Animation</h1><p>A moving picture that fills the hub's screen. It can also go behind the hub's own pages.</p>
-    <div class="big"><canvas id="big" width="320" height="170"></canvas><div class="cap" id="cap"></div></div>
+    <p class="lead">A moving picture that fills the hub's screen. It can also go behind the hub's own pages.</p>
+    ${big()}
     <h2>picture</h2>
     <div class="drop">drop a gif, png or jpg here, or <button class="btn" data-pick>choose a file</button> <button class="btn" data-jellies>use the jellies</button></div>
     <input type="file" id="file" accept="image/gif,image/png,image/jpeg,image/webp" hidden>
@@ -248,55 +287,68 @@ function panel(p) {
     <div class="row"><span>speed</span><span><input type="range" min="40" max="500" step="10" id="speed" value="${G.interval}"> <span id="speed-v"></span></span></div>
     <div class="row"><span>frames</span><span><input type="range" min="1" max="${maxFrames()}" id="count" value="${G.count}"> <span id="count-v"></span></span></div>
     <p class="note">Fewer frames take less of the hub's space and go over faster.</p>
-    <h2>on the hub</h2>
-    ${showRow(p)}
-    <div class="actions"><button class="btn go" data-send="anim">put this animation on the hub</button>${nowBtn}<span class="note" id="sendnote">takes about a minute and a half for a long one</span></div>`;
+    ${hubLink}`;
   }
-  const stand = (cap) => `<div class="big"><canvas id="big" width="320" height="170"></canvas><div class="cap">${cap}</div></div>`;
-  const onHub = (rows) => `<h2>on the hub</h2>${rows}${stockNote}<div class="actions">${nowBtn}</div>`;
-  if (p.id === "power") {
-    const which = `<div class="row"><span>power page</span><span class="choices"><button class="choice" data-power="own" aria-pressed="${ownPower()}">hubtty's circuit</button><button class="choice" data-power="stock" aria-pressed="${!ownPower()}">the hub's own</button></span></div>`;
-    if (ownPower()) return `<h1>Power</h1><p>hubtty's power page: a circuit board with the live USB voltage, and a pad at each port that lights while something is plugged in.</p>
-    <div class="big"><canvas id="ownpower" width="320" height="170"></canvas><div class="cap">live: the pads follow what's plugged in</div></div>
-    <p class="note" id="portsline">${portsLine()}</p>
-    ${which}
-    <p class="note">It takes the watch face's place, so there's no clock while it's on, and the hub's own Power page is switched off. The hub only shows it while hubtty is running; with hubtty closed the hub shows your animation. The hub doesn't say how much power each port gives, so this shows which ports are in use instead, from what Windows sees.</p>
-    <div class="actions"><button class="btn" data-send-power>send it to the hub again</button><span class="note" id="sendnote"></span></div>`;
-    return `<h1>Power</h1><p>The hub's ports and how much power each one gives.</p>${stand("close to what the hub draws: the numbers are its own")}
-    ${which}
-    <h2>behind it</h2>${bgRow(p)}${onHub(showRow(p))}
-    <h2>hubtty's circuit instead</h2>
-    <div class="big"><canvas id="ownpower" width="320" height="170"></canvas><div class="cap">a circuit board with the live voltage; a pad lights at each port in use</div></div>
-    <p class="note" id="portsline">${portsLine()}</p>
-    <p class="note">It takes the watch face's place (no clock while it's on) and switches the hub's own Power page off.</p>`;
-  }
-  if (p.id === "spectrum") return `<h1>Spectrum</h1><p>Music bars the hub draws itself, moving to whatever this computer plays (hubtty listens to the speakers, never the microphone, and keeps nothing).</p>${stand("drawn by the hub · this is only a stand-in")}
-    <h2>style</h2><div class="row"><span>style</span>${choice("spectrum_style", SPECTRA.map((s, i) => [String(i + 1), s]), look()?.spectrum_style)}</div>
-    <h2>behind it</h2>${bgRow(p)}${onHub(showRow(p))}`;
-  if (p.id === "player") {
+  if (id === "player") {
     const pl = playerLook();
     const cards = (key, list) => `<div class="cards">${list.map(([v, label]) => `<button class="card" data-player="${key}" data-v="${v}" aria-pressed="${pl[key] === v}"><canvas width="320" height="170"></canvas>${label}</button>`).join("")}</div>`;
-    return `<h1>Player</h1><p>What's playing on this computer (Spotify, a browser, any player Windows knows about): cover, title, artist and how far in.</p>${stand("how the hub will show it: the cover here is a stand-in, the hub gets the real one dressed the same way")}
+    return `<p class="lead">What's playing on this computer (Spotify, a browser, any player Windows knows about), drawn by the hub with the cover and letters hubtty sends it.</p>
+    ${big()}
     <h2>layout</h2>${cards("layout", playerpreview.LAYOUTS)}
     <p class="note">The hub puts the cover top left and the title and artist in two short strips at the top; it also has a wide strip at the bottom. "Big text at the bottom" leaves the top strips empty.</p>
     <h2>cover</h2>${cards("cover", playerpreview.COVERS)}
     <h2>font</h2>${cards("font", playerpreview.FONTS)}
     <p class="note">The hub colours the text itself: hubtty picks the letters, not their colour.</p>
     <h2>playing now</h2><div class="now" id="nowbox"></div><p class="note">What hubtty is sending the hub right now. It only goes to the hub, over USB; switch it off in settings.</p>
-    <h2>behind it</h2>${bgRow(p)}${onHub(showRow(p))}`;
+    ${hubLink}`;
   }
-  return `<h1>Answers</h1><p>The hub's book of answers: ask it a question, tilt it, get an answer.</p>${stand("close to what the hub draws")}
-    ${onHub(showRow(p))}`;
+  // hub pages: the tilt order, then a row for each of the hub's pages
+  const yours = { anim: "anim", player: "player", clock: "face" };
+  const sub = (p) => ({
+    power: ownPower() ? "off: your power board stands in for it" : "the hub's ports and watts",
+    anim: G.frames.length ? `yours: ${G.name}` : "yours: no picture yet",
+    player: "what's playing, dressed by you",
+    spectrum: "music bars the hub draws",
+    clock: onHub ? `yours: ${designLabel(onHub)}` : "your design",
+    answers: "book of answers: ask, tilt, read",
+  })[p.id];
+  const tilt = PAGES.map((p, i) => `${i ? '<span class="arrow">→</span>' : ""}<figure data-fig="${p.id}"><canvas width="320" height="170" data-tilt="${p.id}"></canvas>${p.name.toLowerCase()}</figure>`).join("");
+  const rows = PAGES.map((p) => `<tr>
+      <td class="name"><b>${p.name}${yours[p.id] ? '<span class="yours">yours</span>' : ""}</b><small>${sub(p)}</small></td>
+      <td><button class="check" data-show="${p.id}">show it</button></td>
+      <td>${p.bg ? `<button class="check" data-bg="${p.id}">your animation</button>` : ""}</td>
+      <td>${p.id === "spectrum" ? choice("spectrum_style", SPECTRA.map((s, i) => [String(i + 1), s]), look()?.spectrum_style) : yours[p.id] ? `<button class="btn" data-go="${yours[p.id]}">change it</button>` : ""}</td>
+      <td><button class="btn" data-now="${p.p}">show now</button></td></tr>`).join("");
+  return `<p class="lead">Tilting the hub goes through its pages in this order. Pick the ones it stops at. Face, Animation and Player are made here; the hub draws the rest itself. Changes go to the hub straight away.</p>
+    <div class="tilt">${tilt}</div>
+    <table class="pages"><thead><tr><th>page</th><th>when I tilt</th><th>behind it</th><th></th><th></th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="note">"Your animation" behind a page shows the animation you put on the hub; make it darker on Animation so the hub's text stays easy to read.</p>`;
+}
+
+/** The header's right side: what this page's main button does, and how long it takes */
+function acts(id) {
+  if (id === "face") {
+    const same = onHub === F.template;
+    return `<span class="note" id="sendnote">${same ? "on the hub" : `takes under a minute${onHub ? ` · replaces ${designLabel(onHub)}` : ""}`}</span>
+      ${same ? `<button class="btn" data-now="3">show it now</button>` : ""}
+      <button class="btn${same ? "" : " go"}" data-send="clock">${same ? "send it again" : "put this on the hub"}</button>`;
+  }
+  if (id === "anim") return `<span class="note" id="sendnote">about a minute and a half for a long one</span><button class="btn" data-now="4">show it now</button><button class="btn go" data-send="anim">put this on the hub</button>`;
+  if (id === "player") return `<span class="note">changes go to the hub straight away</span><button class="btn" data-now="7">show it now</button>`;
+  return "";
 }
 
 function render() {
-  const p = PAGES.find((x) => x.id === current) || PAGES[4];
-  PAGES.forEach((x) => x.el.toggleAttribute("aria-current", x === p));
+  updateNav();
+  const settings = current === "settings";
+  $("#settings").hidden = !settings;
+  $("#main").hidden = settings;
   // keep the scroll position when a choice redraws the page
-  const y = $("main").scrollTop, wy = scrollY;
-  $("#main").innerHTML = panel(p);
-  $("main").scrollTop = y;
-  scrollTo(0, wy);
+  const y = $("#scroll").scrollTop;
+  $("#main").innerHTML = settings ? "" : panel(current);
+  $("#act").innerHTML = acts(current);
+  $("#scroll").scrollTop = y;
+  document.title = `hubtty · ${settings ? "settings" : NAV.find((n) => n.id === current).name.toLowerCase()}`;
   // (•) choices
   $$("[data-key]").forEach((g) => $$(".choice", g).forEach((c) => c.addEventListener("click", async () => {
     const key = g.dataset.key, v = c.dataset.v;
@@ -313,7 +365,7 @@ function render() {
       saveFace();
       drawFace();
       render();
-    } else if (key in F && current === "clock") {
+    } else if (key in F && current === "face") {
       F[key] = v;
       saveFace();
       drawFace();
@@ -347,10 +399,10 @@ function render() {
     drawFace();
     render();
   }));
-  $("[data-send-power]")?.addEventListener("click", sendPower);
-  $$("[data-power]").forEach((b) => b.addEventListener("click", () => usePower(b.dataset.power === "own")));
   $$("[data-design]").forEach((b) => b.addEventListener("click", () => {
     F.template = b.dataset.design;
+    // the power board always lies down (its pads are where the hub's ports are)
+    if (F.template === "power") F.standing = false;
     saveFace();
     drawFace();
     render();
@@ -365,9 +417,10 @@ function render() {
     drawFace();
     updatePanel();
   }));
-  $("[data-show]")?.addEventListener("click", () => changeLook((l) => (l.pages ^= 1 << p.p)));
-  $("[data-bg]")?.addEventListener("click", () => changeLook((l) => (l.background ^= p.bg)));
-  $("[data-now]")?.addEventListener("click", () => call("show_page", { page: p.p }).then(refresh, (e) => note(String(e))));
+  $$("[data-go]").forEach((b) => b.addEventListener("click", () => go(b.dataset.go)));
+  $$("[data-show]").forEach((b) => b.addEventListener("click", () => changeLook((l) => (l.pages ^= 1 << pageOf(b.dataset.show).p))));
+  $$("[data-bg]").forEach((b) => b.addEventListener("click", () => changeLook((l) => (l.background ^= pageOf(b.dataset.bg).bg))));
+  $$("[data-now]").forEach((b) => b.addEventListener("click", () => call("show_page", { page: +b.dataset.now }).then(refresh, (e) => note(String(e)))));
   $("[data-pick]")?.addEventListener("click", () => $("#file").click());
   $("#file")?.addEventListener("change", async (e) => {
     const f = e.target.files[0];
@@ -396,23 +449,20 @@ function note(text) {
   if (n) n.textContent = text;
 }
 
-/** The parts of the panel that change without a re-render. */
+/** The parts of the page that change without a re-render. */
 function updatePanel() {
-  const p = PAGES.find((x) => x.id === current);
-  if (!p) return;
   const pl = $("#portsline");
   if (pl) pl.innerHTML = portsLine();
-  const l = look();
-  const show = $("[data-show]");
-  if (show) {
-    show.disabled = !l;
-    show.setAttribute("aria-pressed", isOn(p));
-  }
-  const bg = $("[data-bg]");
-  if (bg) {
-    bg.disabled = !l;
-    bg.setAttribute("aria-pressed", !!(l && l.background & p.bg));
-  }
+  const l = look(), h = hub();
+  $$("[data-show]").forEach((b) => {
+    b.disabled = !l;
+    b.setAttribute("aria-pressed", isOn(pageOf(b.dataset.show)));
+  });
+  $$("[data-fig]").forEach((f) => f.classList.toggle("off", !isOn(pageOf(f.dataset.fig))));
+  $$("[data-bg]").forEach((b) => {
+    b.disabled = !l;
+    b.setAttribute("aria-pressed", !!(l && l.background & pageOf(b.dataset.bg).bg));
+  });
   const sg = $('[data-key="spectrum_style"]');
   if (sg) $$(".choice", sg).forEach((c) => {
     c.disabled = !l;
@@ -430,17 +480,20 @@ function updatePanel() {
         : `<span>nothing</span><span>nothing is playing on this computer</span>`;
   }
   $$("[data-flag]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.flag === "date" ? F.date !== "off" : !!F[b.dataset.flag]));
-  const now = $("[data-now]");
-  if (now) now.disabled = !hub()?.connected || !isOn(p) || hub()?.page === p.p;
+  $$("[data-now]").forEach((b) => {
+    const page = +b.dataset.now;
+    b.disabled = !h?.connected || !isOn(PAGES.find((x) => x.p === page)) || h?.page === page;
+  });
   // captions
-  if (current === "clock" && $("#cap")) {
+  if (current === "face" && $("#cap")) {
     let size = "";
     try {
       size = ` · ${Math.round(face.encode(faceEls).length / 1024)} KB of 1536`;
     } catch (e) {
       size = " · " + e.message;
     }
-    $("#cap").textContent = `how it will look${!F.standing && F.behind !== "black" && !G.frames.length ? " · pick an animation to see it behind" : ""}${size}`;
+    const where = onHub === F.template ? "on the hub" : "a preview: not on the hub yet";
+    $("#cap").textContent = `${where}${F.template !== "power" && !F.standing && F.behind !== "black" && !G.frames.length ? " · pick an animation to see it behind" : ""}${size}`;
   }
   if (current === "anim") {
     const n = Math.min(G.count, G.frames.length);
@@ -448,12 +501,14 @@ function updatePanel() {
     if ($("#speed-v")) $("#speed-v").textContent = `${G.interval} ms a frame`;
     if ($("#count-v")) $("#count-v").textContent = G.frames.length ? `${n} of ${G.frames.length}` : "–";
   }
+  if (current === "player" && $("#cap")) $("#cap").textContent = "how the hub will show it: the cover here is a stand-in, the hub gets the real one dressed the same way";
   // a send in progress
-  const pr = hub()?.progress;
-  const mine = pr && ((pr.what === "face" && current === "clock") || (pr.what === "gif" && current === "anim"));
-  if (mine && sentHere[pr.what]) note(pr.state === "sending" ? `${meter(pr.total ? pr.done / pr.total : 0)} ${pr.total ? Math.floor((100 * pr.done) / pr.total) : 0}%` : pr.state === "done" ? "done · the hub is showing it" : pr.state);
+  const pr = h?.progress;
+  if (pr?.what === "face" && sendingDesign) faceSent(pr.state);
+  const mine = pr && ((pr.what === "face" && current === "face") || (pr.what === "gif" && current === "anim"));
+  if (mine && sentHere[pr.what]) note(pr.state === "sending" ? `${meter(pr.total ? pr.done / pr.total : 0, 12)} ${pr.total ? Math.floor((100 * pr.done) / pr.total) : 0}%` : pr.state === "done" ? "done · the hub is showing it" : pr.state);
   const sendBtn = $("[data-send]");
-  if (sendBtn) sendBtn.disabled = !hub()?.connected || pr?.state === "sending";
+  if (sendBtn) sendBtn.disabled = !h?.connected || pr?.state === "sending";
 }
 const sentHere = {};
 
@@ -465,31 +520,30 @@ async function sendClock() {
     return note(e.message);
   }
   sentHere.face = true;
+  sendingDesign = { template: F.template, started: false };
   note("starting…");
   try {
     await call("send_face", bytes, { headers: { ports: F.template === "power" ? "1" : "0" } });
   } catch (e) {
+    sendingDesign = null;
     note(String(e));
   }
 }
 
-/** Puts hubtty's own power page (the power face) on the hub, keeping the clock's other choices. */
-async function sendPower() {
-  F.template = "power";
-  F.standing = false;
-  saveFace();
-  drawFace();
-  return sendClock();
-}
-
-/** Picks the power page: hubtty's circuit (sends the face, switches the hub's
- * own Power page off and keeps the watch face page on) or the hub's own. */
-async function usePower(own) {
-  if (own) {
-    await sendPower();
-    await changeLook((l) => (l.pages = (l.pages & ~(1 << 2)) | (1 << 3)));
-  } else await changeLook((l) => (l.pages |= 1 << 2));
-  render();
+/** Follows a face being sent: once the hub has it, it's the one on the hub.
+ * The power board stands in for the hub's own Power page, so that goes off
+ * (and the face page on); turn it back on in Hub pages. */
+async function faceSent(state) {
+  if (state === "sending") sendingDesign.started = true;
+  else if (state === "done") {
+    if (!sendingDesign.started) return; // the last send's "done", not this one's yet
+    const { template } = sendingDesign;
+    sendingDesign = null;
+    onHub = template;
+    localStorage.setItem("hubtty:onhub", onHub);
+    if (template === "power") await changeLook((l) => (l.pages = (l.pages & ~(1 << 2)) | (1 << 3)));
+    render();
+  } else sendingDesign = null; // it failed: the note says why
 }
 
 /** What's in each of the hub's ports, in words, for the Power page. */
@@ -519,10 +573,7 @@ $("#welcome-ok").addEventListener("click", () => {
   $("#welcome").hidden = true;
 });
 
-// ---------- settings drawer ----------
-$("#open-settings").addEventListener("click", () => ($("#drawer").hidden = false));
-$("#close-settings").addEventListener("click", () => ($("#drawer").hidden = true));
-addEventListener("keydown", (e) => e.key === "Escape" && ($("#drawer").hidden = true));
+// ---------- settings ----------
 function updateSettings() {
   const l = look();
   $("#look-wait").hidden = !!l;
@@ -621,9 +672,12 @@ function drawStock(g, p, step, ms, dressed) {
   else if (p.id === "player") playerpreview.drawPlayer(g, dressed ?? playerLook(), app?.send_music ? app?.status?.playing : null);
   else stock.answers(g);
 }
-function drawPage(g, p, ms) {
+/** The design on the hub, for the pictures of the hub (the one being edited when that's it) */
+const onHubEls = () => (!onHub || onHub === F.template ? faceEls : designEls[onHub] || faceEls);
+/** One of the hub's pages; `editing`: the face as it's being edited, not as it is on the hub */
+function drawPage(g, p, ms, editing = false) {
   const animStep = Math.floor(ms / Math.max(40, G.interval)), faceStep = Math.floor(ms / 160);
-  if (p.id === "clock") return face.preview(g, faceEls, new Date(), faceStep);
+  if (p.id === "clock") return face.preview(g, editing ? faceEls : onHubEls(), new Date(), faceStep);
   if (p.id === "anim") {
     const frames = animFrames();
     if (frames.length) return g.putImageData(frames[animStep % frames.length], 0, 0);
@@ -639,11 +693,13 @@ function drawPage(g, p, ms) {
   drawStock(g, p, animStep, ms);
 }
 function frame(ms) {
-  for (const p of PAGES) drawPage(p.el.querySelector("canvas").getContext("2d"), p, ms);
+  // the sidebar: what's on the hub; Hub pages shows the page the hub shows now
+  const shown = PAGES.find((x) => x.p === hub()?.page) || pageOf("spectrum");
+  const navPage = { face: pageOf("clock"), anim: pageOf("anim"), player: pageOf("player"), hub: shown };
+  for (const n of NAV) drawPage(n.el.querySelector("canvas").getContext("2d"), navPage[n.id], ms);
   const big = $("#big");
-  if (big) drawPage(big.getContext("2d"), PAGES.find((x) => x.id === current), ms);
-  const own = $("#ownpower");
-  if (own) face.preview(own.getContext("2d"), designEls.power || [], new Date(), 0);
+  if (big) drawPage(big.getContext("2d"), navPage[current], ms, true);
+  $$("[data-tilt]").forEach((c) => drawPage(c.getContext("2d"), pageOf(c.dataset.tilt), ms));
   $$("[data-design] canvas").forEach((c) => face.preview(c.getContext("2d"), designEls[c.parentElement.dataset.design] || [], new Date(), 0));
   // the player's cards: each the page with that one choice changed
   const playerPage = PAGES.find((x) => x.id === "player");

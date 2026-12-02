@@ -330,7 +330,7 @@ export const FACE_TEMPLATES = {
   clock: { label: "clock", note: "The time in a digit style, with the date (and weekday, CPU, memory if you like) under it." },
   stats: { label: "stats", note: "Terminal lines: the time, then CPU, memory and USB voltage that the hub fills in each second." },
   rings: { label: "rings", note: "The hub's own ring gauges for CPU and memory, with the time and date between them." },
-  power: { label: "power", note: "hubtty's own power page: a circuit board with the live USB voltage on a chip, and a pad at each port that lights while something is plugged in (hubtty watches the ports and tells the hub). Always on black. While it's on the hub, its CPU, memory and date slots carry the ports. No watts or amps: nothing reports those." },
+  power: { label: "power board", note: "hubtty's own power page: a circuit board with the live USB voltage on a chip, and a pad at each port that lights while something is plugged in (hubtty watches the ports and tells the hub). Always on black. While it's on the hub, its CPU, memory and date slots carry the ports. No watts or amps: nothing reports those." },
   clockstats: { label: "clock + stats", note: "The time big, with CPU, memory and voltage in a line under it." },
 };
 

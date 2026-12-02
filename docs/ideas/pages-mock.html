@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>hubtty: face, hub pages, settings as a page (mock)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Mock (2026-12-02), nothing talks to the hub. Open on the dev server:
+     http://localhost:5320/docs/ideas/pages-mock.html
+     - a small header that stays put, with the page's main button in it
+     - the sidebar is what you make: Face (the hub's one design slot: clocks
+       and the circuit power board), Animation, Player; the pages the hub draws
+       itself are one page, Hub pages
+     - settings is a page, not a drawer
+     The previews are drawn by hubtty's real face.js / playerpreview.js. -->
+<link rel="stylesheet" href="/src/style.css">
+<style>
+  html, body { height: 100%; }
+  body { display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: 100vh; overflow: hidden; }
+
+  /* one line, always there */
+  .top { display: flex; align-items: center; gap: 22px; height: 54px; padding: 0 26px; border-bottom: 1px solid var(--line); background: #000; }
+  .top .logo { font-size: 18px; }
+  .top .status { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .top .act { margin-left: auto; display: flex; gap: 18px; align-items: baseline; white-space: nowrap; }
+  .top .act .note { font-size: 14px; }
+  .top .act .btn { font-size: 17px; font-weight: 700; }
+  .hello { display: flex; gap: 22px; align-items: baseline; justify-content: space-between; padding: 10px 26px; border-bottom: 1px solid var(--line); background: var(--panel); color: var(--dim); font-size: 15px; }
+  .hello b { color: var(--fg); font-weight: 400; }
+
+  .frame { display: grid; grid-template-columns: 290px minmax(0, 1fr); min-height: 0; }
+  nav.side { border-right: 1px solid var(--line); padding: 18px 14px; display: flex; flex-direction: column; overflow-y: auto; }
+  nav.side h2 { margin: 0 0 8px 8px; font-size: 14px; color: var(--dim); font-weight: 400; }
+  .it { all: unset; cursor: pointer; display: grid; grid-template-columns: 112px 1fr; gap: 12px; align-items: center; padding: 8px; border: 1px solid transparent; margin-bottom: 6px; }
+  .it canvas { width: 112px; height: 60px; border: 1px solid var(--line); background: #000; display: block; }
+  .it b { display: block; font-size: 17px; }
+  .it small { color: var(--dim); font-size: 14px; }
+  .it small .live { color: var(--accent); }
+  .it[aria-current] { border-color: var(--fg); box-shadow: 0 0 10px rgba(var(--glow), .25); }
+  .it.plain { grid-template-columns: 1fr; }
+  .side .foot { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); }
+  .mocknote { color: var(--dim); font-size: 13px; margin: 14px 8px 0; }
+
+  .page { overflow-y: auto; min-height: 0; }
+  .page main { padding: 24px 34px 80px; }
+  .lead { margin: 0 0 18px; color: var(--dim); max-width: 760px; }
+  .cards.designs { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); max-width: 900px; }
+  .card small { display: block; font-size: 12px; color: var(--dim); }
+  .card[aria-pressed="true"] small { color: var(--accent); }
+  .twocol { display: grid; grid-template-columns: auto minmax(280px, 1fr); gap: 30px; align-items: start; }
+  @media (max-width: 1250px) { .twocol { grid-template-columns: 1fr; } }
+
+  /* hub pages: the tilt order, then one row per page */
+  .tilt { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 4px 0 8px; }
+  .tilt figure { margin: 0; text-align: center; font-size: 13px; color: var(--dim); }
+  .tilt canvas { display: block; width: 128px; height: 68px; border: 1px solid var(--line); background: #000; margin-bottom: 4px; }
+  .tilt figure.off { opacity: .3; }
+  .tilt .arrow { color: var(--dim); }
+  table.pages { border-collapse: collapse; max-width: 980px; width: 100%; margin-top: 10px; }
+  table.pages th { text-align: left; font-weight: 400; color: var(--dim); font-size: 14px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  table.pages td .check, table.pages td .btn { white-space: nowrap; }
+  table.pages td { padding: 12px 10px; border-bottom: 1px solid #0f1d16; vertical-align: middle; }
+  table.pages td.name b { display: block; }
+  table.pages td.name small { color: var(--dim); font-size: 14px; }
+  table.pages tr.mine td.name b::after { content: "  yours"; color: var(--accent); font-weight: 400; font-size: 13px; }
+
+  .set-page { max-width: 820px; }
+  .set-page h2:first-child { margin-top: 0; }
+</style>
+</head>
+<body>
+<div class="top">
+  <span class="logo">&gt; hubtty<span class="cursor">_</span></span>
+  <span class="status"><b>HubX connected</b> · sending the time · showing: <span id="showing">face</span></span>
+  <span class="act" id="act"></span>
+</div>
+<div class="hello" id="hello">
+  <span><b>hubtty lives in your tray</b> (the <code>&gt;_</code> icon by the clock). Closing this window keeps the hub's clock going; Quit is in the tray menu.</span>
+  <button class="btn" id="hello-ok">got it</button>
+</div>
+<div class="frame">
+  <nav class="side">
+    <h2>what's on your hub</h2>
+    <div id="nav"></div>
+    <div class="foot">
+      <button class="it plain" data-go="settings"><span><b>Settings</b><small>screen, effects, what hubtty sends</small></span></button>
+      <p class="mocknote">mock · nothing is sent</p>
+    </div>
+  </nav>
+  <div class="page" id="scroll"><main id="main"></main></div>
+</div>
+
+<script type="module">
+import "@fontsource/jetbrains-mono/500.css";
+import "@fontsource/jetbrains-mono/700.css";
+import * as face from "/src/face.js";
+import * as stock from "/src/stockpages.js";
+import * as pp from "/src/playerpreview.js";
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const SONG = { title: "Midnight City", artist: "M83", playing: true, position_ms: 64000, length_ms: 243000 };
+const SPECTRA = ["continuous", "vu meter", "bars", "character", "symmetric"];
+const COLOURS = ["#33ff99", "#ffb347", "#9fd8ff", "#ff78cd", "#ffffff"];
+
+// ---- mock state ----
+const S = {
+  page: "face",
+  F: { ...face.DEFAULT_FACE },
+  onHub: "clock",                     // the design in the hub's one slot
+  player: { layout: "strip", cover: "ascii", font: "mono" },
+  anim: { fit: "fill", dim: "1" },
+  // the pages the hub draws itself
+  hub: {
+    power: { show: false, behind: false },
+    player: { show: true, behind: true },
+    spectrum: { show: true, behind: true, style: 3 },
+    answers: { show: false },
+    anim: { show: true },
+    face: { show: true },
+  },
+  look: { bright: 6, flip: false, tilt: true, sleep: true, glitch: true, parallax: false, time: true, cpu: true, memory: true, music: true, login: true, updates: true },
+};
+
+// ---- drawing (hubtty's own preview code) ----
+const els = new Map();
+function faceEls(F) {
+  const k = JSON.stringify(F);
+  if (!els.has(k)) els.set(k, face.layout(F, []));
+  return els.get(k);
+}
+function drawAnim(g, t) {
+  // a stand-in for your animation: drifting jellies as dots
+  g.fillStyle = "#000"; g.fillRect(0, 0, 320, 170);
+  for (let i = 0; i < 5; i++) {
+    const x = 40 + i * 60 + 8 * Math.sin(t / 900 + i), y = 170 - ((t / 40 + i * 47) % 210);
+    const r = 14 + 3 * Math.sin(t / 300 + i);
+    g.beginPath(); g.ellipse(x, y, r, r * 0.75, 0, Math.PI, 0); g.fillStyle = ["#ff78cd", "#9f6bff", "#9fd8ff", "#ffb347", "#33ff99"][i]; g.globalAlpha = 0.7; g.fill();
+    g.globalAlpha = 0.35; g.fillRect(x - r * 0.6, y, 2, 26); g.fillRect(x, y, 2, 32); g.fillRect(x + r * 0.6, y, 2, 24); g.globalAlpha = 1;
+  }
+}
+function draw(g, what, t, opts = {}) {
+  g.fillStyle = "#000"; g.fillRect(0, 0, 320, 170);
+  const frame = Math.floor(t / 160);
+  if (what === "face") return face.preview(g, faceEls({ ...S.F, template: opts.design ?? S.F.template }), new Date(), frame);
+  if (what === "onhub") return face.preview(g, faceEls({ ...S.F, template: S.onHub }), new Date(), frame);
+  if (what === "anim") return drawAnim(g, t);
+  if (opts.behind) drawAnim(g, t), (g.fillStyle = "rgba(0,0,0,.55)"), g.fillRect(0, 0, 320, 170);
+  if (what === "player") return pp.drawPlayer(g, opts.look ?? S.player, SONG);
+  if (what === "power") return stock.power(g, t);
+  if (what === "spectrum") return stock.spectrum(g, t, S.hub.spectrum.style);
+  if (what === "answers") return stock.answers(g);
+}
+// every canvas with data-draw redraws a few times a second
+setInterval(() => {
+  const t = performance.now();
+  for (const c of $$("canvas[data-draw]")) {
+    const d = c.dataset;
+    draw(c.getContext("2d"), d.draw, t, { design: d.design, behind: d.behind === "1", look: d.look ? JSON.parse(d.look) : undefined });
+  }
+}, 160);
+const cv = (what, extra = "", attrs = "") => `<canvas width="320" height="170" data-draw="${what}" ${extra} ${attrs}></canvas>`;
+
+// ---- small controls ----
+const choice = (key, list, v) => `<span class="choices" data-key="${key}">${list.map(([val, label]) => `<button class="choice" data-v="${val}" aria-pressed="${String(val) === String(v)}">${label}</button>`).join("")}</span>`;
+const check = (key, label, on) => `<button class="check" data-check="${key}" aria-pressed="${!!on}">${label}</button>`;
+const setRow = (key, name, why, label) => `<div class="set"><b>${name}</b><span class="why">${why}</span><span class="ctl">${check("look." + key, label, S.look[key])}</span></div>`;
+
+// ---- the sidebar ----
+const NAV = [
+  { id: "face", name: "Face", sub: () => `${face.FACE_TEMPLATES[S.onHub]?.label ?? S.onHub}${S.onHub === "power" ? " board" : ""} · <span class="live">on screen</span>`, draw: "onhub" },
+  { id: "anim", name: "Animation", sub: () => "jellies · 90 frames", draw: "anim" },
+  { id: "player", name: "Player", sub: () => pp.LAYOUTS.find(([k]) => k === S.player.layout)[1], draw: "player" },
+  { id: "hub", name: "Hub pages", sub: () => `${Object.values(S.hub).filter((p) => p.show).length} of 6 when you tilt`, draw: "spectrum" },
+];
+function renderNav() {
+  $("#nav").innerHTML = NAV.map((n) => `<button class="it" data-go="${n.id}" ${S.page === n.id ? "aria-current" : ""}>${cv(n.draw)}<span><b>${n.name}</b><small>${n.sub()}</small></span></button>`).join("");
+  $$(".side .plain").forEach((b) => b.toggleAttribute("aria-current", S.page === b.dataset.go));
+  $$("[data-go]").forEach((b) => (b.onclick = () => go(b.dataset.go)));
+}
+
+// ---- pages ----
+function faceMain() {
+  const F = S.F, t = face.FACE_TEMPLATES[F.template];
+  const digits = ["clock", "clockstats"].includes(F.template), isPower = F.template === "power";
+  const onHub = S.onHub === F.template;
+  act(onHub ? `<span class="note">this is on the hub</span><button class="btn" data-resend>send again</button>`
+            : `<span class="note">about 40 s · replaces ${face.FACE_TEMPLATES[S.onHub].label}</span><button class="btn go" data-put>put this on the hub</button>`);
+  return `
+    <p class="lead">The hub has one slot for a design of yours. Everything hubtty draws goes here: clocks, the circuit power board, and later your own player. The one you put on the hub replaces the last.</p>
+    <div class="twocol">
+      <div class="big"><canvas id="big" width="320" height="170" data-draw="face"></canvas><div class="cap">${onHub ? "on the hub now" : "a preview: not on the hub yet"}</div></div>
+      <div>
+        <h2 style="margin-top:0">${t.label}${isPower ? " board" : ""}</h2>
+        <p class="note">${t.note}</p>
+      </div>
+    </div>
+    <h2>designs</h2>
+    <div class="cards designs">${Object.entries(face.FACE_TEMPLATES).map(([k, d]) => `<button class="card" data-design="${k}" aria-pressed="${k === F.template}">${cv("face", `data-design="${k}"`)}${d.label}${k === "power" ? " board" : ""}${S.onHub === k ? "<small>on the hub</small>" : ""}</button>`).join("")}</div>
+    ${isPower ? `<h2>ports</h2><p class="note">The pads follow what Windows sees plugged in. No clock while this is on the hub.</p>` : `
+    <h2>colour</h2>
+    <div>${COLOURS.map((c) => `<button class="sw" data-colour="${c}" style="background:${c}" aria-pressed="${c === F.colour}"></button>`).join("")}</div>
+    <h2>time and date</h2>
+    <div class="row"><span>hours</span>${choice("hours", [["24", "24 hours (18:30)"], ["12", "12 hours (6:30 PM)"]], F.hours)}</div>
+    <div class="row"><span>date</span>${choice("date", [["ymd", "2026-12-02"], ["dmy", "02-12-2026"], ["off", "none"]], F.date)}</div>
+    ${digits ? `<h2>digits</h2><div class="cards">${Object.entries(face.STYLES).map(([k, s]) => `<button class="card" data-digits="${k}" aria-pressed="${k === F.style}">${s.label}</button>`).join("")}</div>` : ""}
+    <h2>the hub</h2>
+    <div class="row"><span>it sits</span>${choice("sits", [["lying", "lying down"], ["standing", "standing up"]], "lying")}</div>
+    <div class="row"><span>behind it</span>${choice("behind", [["loop", "your animation, dimmed"], ["still", "a still of it"], ["black", "black"]], F.behind)}</div>`}`;
+}
+function animMain() {
+  act(`<span class="note">about 90 s for a long one</span><button class="btn go">put this animation on the hub</button>`);
+  return `<p class="lead">A moving picture that fills the hub's screen, and can go behind the hub's own pages.</p>
+    <div class="big"><canvas width="320" height="170" data-draw="anim"></canvas><div class="cap">jellies · 90 frames · 9.8 MB</div></div>
+    <h2>picture</h2>
+    <div class="drop">drop a gif, png or jpg here, or <button class="btn">choose a file</button> <button class="btn">use the jellies</button></div>
+    <h2>look</h2>
+    <div class="row"><span>fit</span>${choice("fit", [["fill", "fill the screen"], ["whole", "show all of it"]], S.anim.fit)}</div>
+    <div class="row"><span>darker</span>${choice("dim", [["1", "no"], ["0.6", "a little"], ["0.4", "a lot"]], S.anim.dim)}</div>
+    <h2>motion</h2>
+    <div class="row"><span>speed</span><span><input type="range" min="40" max="500" value="100"> 100 ms a frame</span></div>
+    <div class="row"><span>frames</span><span><input type="range" min="1" max="100" value="90"> 90</span></div>`;
+}
+function playerMain() {
+  act(`<span class="note">changes go to the hub straight away</span><button class="btn">show it on the hub now</button>`);
+  const cards = (key, list) => `<div class="cards">${list.map(([v, label]) => `<button class="card" data-player="${key}" data-v="${v}" aria-pressed="${S.player[key] === v}">${cv("player", `data-look='${JSON.stringify({ ...S.player, [key]: v })}'`)}${label}</button>`).join("")}</div>`;
+  return `<p class="lead">What's playing on this computer, drawn by the hub with the cover and letters hubtty sends it.</p>
+    <div class="big"><canvas width="320" height="170" data-draw="player" data-behind="${S.hub.player.behind ? 1 : 0}"></canvas><div class="cap">playing now: ${SONG.title} · ${SONG.artist}</div></div>
+    <h2>layout</h2>${cards("layout", pp.LAYOUTS)}
+    <h2>cover</h2>${cards("cover", pp.COVERS)}
+    <h2>font</h2>${cards("font", pp.FONTS)}
+    <p class="note">Whether it shows when you tilt, and your animation behind it: <a href="#" data-go-link="hub" style="color:var(--fg)">Hub pages</a>.</p>`;
+}
+const HUB = [
+  { id: "face", name: "Face", sub: () => `yours: ${face.FACE_TEMPLATES[S.onHub].label}`, draw: "onhub", mine: true },
+  { id: "anim", name: "Animation", sub: () => "yours: jellies", draw: "anim", mine: true },
+  { id: "player", name: "Player", sub: () => "what's playing", draw: "player", behind: true },
+  { id: "spectrum", name: "Spectrum", sub: () => "music bars the hub draws", draw: "spectrum", behind: true, style: true },
+  { id: "power", name: "Power", sub: () => (S.onHub === "power" ? "your circuit board on Face replaces it" : "the hub's ports and watts"), draw: "power", behind: true },
+  { id: "answers", name: "Answers", sub: () => "book of answers", draw: "answers" },
+];
+const ORDER = ["power", "anim", "player", "spectrum", "face", "answers"]; // the firmware's tilt order
+function hubMain() {
+  act(`<span class="note">changes go to the hub straight away</span>`);
+  const byId = Object.fromEntries(HUB.map((p) => [p.id, p]));
+  const tilt = ORDER.map((id) => byId[id]).map((p, i) => `${i ? `<span class="arrow">→</span>` : ""}<figure class="${S.hub[p.id].show ? "" : "off"}">${cv(p.draw, `data-behind="${p.behind && S.hub[p.id].behind ? 1 : 0}"`)}${p.name.toLowerCase()}</figure>`).join("");
+  const rows = HUB.map((p) => `<tr class="${p.mine ? "mine" : ""}">
+      <td class="name"><b>${p.name}</b><small>${p.sub()}</small></td>
+      <td>${check(`hub.${p.id}.show`, "show it", S.hub[p.id].show)}</td>
+      <td>${p.behind ? check(`hub.${p.id}.behind`, "animation behind", S.hub[p.id].behind) : ""}</td>
+      <td>${p.style ? choice("spectrum", SPECTRA.map((s, i) => [i + 1, s]), S.hub.spectrum.style) : p.mine ? `<a href="#" data-go-link="${p.id}" style="color:var(--fg)">change it →</a>` : ""}</td>
+      <td><button class="btn" data-now="${p.id}">show now</button></td></tr>`).join("");
+  return `<p class="lead">Tilting the hub goes through its pages in this order. Pick which ones it stops at. Your Face and Animation are changed on their own pages; the rest the hub draws itself.</p>
+    <div class="tilt">${tilt}</div>
+    <table class="pages"><tr><th>page</th><th>when I tilt</th><th>behind it</th><th></th><th></th></tr>${rows}</table>`;
+}
+function settingsMain() {
+  act("");
+  const L = S.look;
+  return `<div class="set-page">
+    <h2>the hub's screen</h2>
+    <div class="set"><b>brightness</b><span class="why">How bright the hub's screen is.</span><span class="ctl meter"><button class="step" data-bright="-1">-</button><span id="s-bright">${"#".repeat(L.bright)}<i>${".".repeat(10 - L.bright)}</i></span><button class="step" data-bright="1">+</button></span></div>
+    ${setRow("flip", "upside down", "For a hub standing on its other end.", "flip it")}
+    ${setRow("tilt", "tilting", "Tilt the hub to go to its next page. Off: it stays on the page it shows.", "changes page")}
+    ${setRow("sleep", "sleep", "The screen goes dark when the computer sleeps.", "with the computer")}
+    <h2>effects</h2>
+    ${setRow("glitch", "glitch", "A short glitch as the hub changes page.", "on")}
+    ${setRow("parallax", "parallax", "Tilting gently moves what's in front over a background that stays still.", "on")}
+    <h2>what hubtty sends the hub</h2>
+    ${setRow("time", "the time", "Without it the hub hides its face, player and spectrum after a few seconds.", "send")}
+    ${setRow("cpu", "cpu", "For the face's stats and rings.", "send")}
+    ${setRow("memory", "memory", "For the face's stats and rings.", "send")}
+    ${setRow("music", "music and sound", "What's playing, and sound levels for the spectrum. Never the microphone; nothing is kept.", "send")}
+    <h2>hubtty</h2>
+    ${setRow("login", "start at login", "So the hub's clock keeps going after a restart.", "yes")}
+    ${setRow("updates", "updates", "Looks for a new hubtty on GitHub once a day. Nothing installs until you click it.", "check daily")}
+    <p class="note">hubtty 0.1.2 · everything else stays on this computer.</p>
+    <details><summary>log</summary><pre class="log">12:04:11 hub connected (fw 1.3.2)\n12:04:12 sending the time\n12:10:40 face sent: clock (38 s)</pre></details>
+  </div>`;
+}
+const PAGES = { face: faceMain, anim: animMain, player: playerMain, hub: hubMain, settings: settingsMain };
+const TITLES = { face: "face", anim: "animation", player: "player", hub: "hub pages", settings: "settings" };
+
+function act(html) { $("#act").innerHTML = html; }
+function go(id) { S.page = id; render(false); }
+function render(keep = true) {
+  const y = $("#scroll").scrollTop;
+  $("#main").innerHTML = PAGES[S.page]();
+  $("#scroll").scrollTop = keep ? y : 0;
+  document.title = `hubtty · ${TITLES[S.page]} (mock)`;
+  renderNav();
+  wire();
+}
+function wire() {
+  $$("[data-key]").forEach((g) => $$(".choice", g).forEach((c) => (c.onclick = () => {
+    const k = g.dataset.key, v = c.dataset.v;
+    if (["hours", "date", "behind"].includes(k)) S.F[k] = v;
+    else if (k === "fit" || k === "dim") S.anim[k] = v;
+    else if (k === "spectrum") S.hub.spectrum.style = +v;
+    render();
+  })));
+  $$("[data-check]").forEach((b) => (b.onclick = () => {
+    const path = b.dataset.check.split("."), last = path.pop();
+    const obj = path.reduce((o, k) => o[k], S);
+    obj[last] = !obj[last];
+    render();
+  }));
+  $$("[data-design]").forEach((b) => b.tagName === "BUTTON" && (b.onclick = () => { S.F.template = b.dataset.design; render(); }));
+  $$("[data-digits]").forEach((b) => (b.onclick = () => { S.F.style = b.dataset.digits; render(); }));
+  $$("[data-colour]").forEach((b) => (b.onclick = () => { S.F.colour = b.dataset.colour; render(); }));
+  $$("[data-player]").forEach((b) => (b.onclick = () => { S.player[b.dataset.player] = b.dataset.v; render(); }));
+  $$("[data-bright]").forEach((b) => (b.onclick = () => { S.look.bright = Math.max(1, Math.min(10, S.look.bright + +b.dataset.bright)); render(); }));
+  $$("[data-go-link]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); go(a.dataset.goLink); }));
+  $$("[data-now]").forEach((b) => (b.onclick = () => { $("#showing").textContent = b.dataset.now === "anim" ? "animation" : b.dataset.now; }));
+  $("[data-put]")?.addEventListener("click", () => {
+    const b = $("[data-put]"); let s = 0;
+    b.disabled = true;
+    const tick = setInterval(() => {
+      s += 4; b.textContent = `sending… ${Math.min(100, Math.round(s / 40 * 100))}%`;
+      if (s >= 40) { clearInterval(tick); S.onHub = S.F.template; $("#showing").textContent = "face"; render(); }
+    }, 120);
+  });
+}
+$("#hello-ok").onclick = () => $("#hello").remove();
+render(false);
+</script>
+</body>
+</html>
