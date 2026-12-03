@@ -1,4 +1,9 @@
-## What's new in 0.1.4
+## What's new in 0.1.5
+
+- **The player standing up.** On the Player page, choose how the hub sits. The hub always draws its player lying down, so standing on its side hubtty turns what it sends instead: the cover stands upright, and **upright words** puts the title and artist a word to a line in the column beside it (**along the edge** keeps the big text running up the side, like a book's spine).
+- **Leave out the bar and times.** A new choice on the Player page: hubtty doesn't tell the hub how long the song is, and the hub then draws no progress bar or times. Standing up, they were the only things left on their side.
+
+## New in 0.1.4
 
 - **Your face stays on.** With "sleep with the computer" on, the hub woke up on its first page (often your animation) after the screen went dark, and the face seemed gone. Now hubtty puts back the page it last showed a couple of seconds after the hub wakes. It does this only while tilting is off: with tilting on, the page is yours to change.
 

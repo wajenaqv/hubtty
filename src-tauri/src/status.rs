@@ -220,9 +220,17 @@ impl Player {
             let (tw, th) = protocol::TITLE_SIZE;
             let (aw, ah) = protocol::ARTIST_SIZE;
             let (sw, sh) = protocol::STRIP_SIZE;
+            let standing = look.stand != playerlook::Stand::Lying;
             let (title, artist, strip) = match look.layout {
+                // standing up: upright words in the strip, which is then a
+                // column down one side (sh wide, sw tall), turned to fit
+                Layout::Words if standing => (
+                    vec![0; tw * th],
+                    vec![0; aw * ah],
+                    playerlook::turn(&playerlook::upright_words(&now.title, &now.artist, sh, sw, |w, cw, lh, size| media::text(w, cw, lh, size as i32, look.font, false)), sh, sw, 1, look.stand),
+                ),
                 // the top boxes blank; a big title and the artist across the bottom
-                Layout::Strip => (
+                Layout::Strip | Layout::Words => (
                     vec![0; tw * th],
                     vec![0; aw * ah],
                     playerlook::stack(sw, sh, &[(0, &media::text(&now.title, sw, 34, 24, look.font, true)), (36, &media::text(&now.artist, sw, 22, 14, look.font, true))]),
@@ -242,7 +250,8 @@ impl Player {
             }
             let side = protocol::COVER_SIDE;
             let cover = if now.state() == PlayState::Nothing { None } else { media::cover() };
-            let cover = playerlook::to_565(&cover.map(|c| playerlook::style_cover(&c, look.cover)).unwrap_or_else(|| vec![0; side * side * 3]));
+            let cover = cover.map(|c| playerlook::turn(&playerlook::style_cover(&c, look.cover), side, side, 3, look.stand));
+            let cover = playerlook::to_565(&cover.unwrap_or_else(|| vec![0; side * side * 3]));
             self.transfer = self.transfer.wrapping_add(1);
             for (piece, data) in protocol::cover_pieces(&cover) {
                 if !write(protocol::KIND_COVER, self.transfer, piece, &data) {
@@ -250,7 +259,10 @@ impl Player {
                 }
             }
         }
-        write(protocol::KIND_PLAYING, 0, FIRST | LAST, &protocol::playing_data(now.state(), now.position_ms, now.length_ms))
+        // hide_time: no length or position, in case the hub then leaves out
+        // its own bar and times
+        let (position_ms, length_ms) = if look.hide_time { (0, 0) } else { (now.position_ms, now.length_ms) };
+        write(protocol::KIND_PLAYING, 0, FIRST | LAST, &protocol::playing_data(now.state(), position_ms, length_ms))
     }
 }
 

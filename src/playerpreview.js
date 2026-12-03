@@ -8,6 +8,17 @@ export const LAYOUTS = [
   ["centred", "centred in the boxes"],
   ["now", "top left (HM's)"],
 ];
+// standing up (the hub never turns its player, so hubtty turns what it sends)
+export const STAND_LAYOUTS = [
+  ["words", "upright words"],
+  ["strip", "along the edge"],
+];
+export const STANDS = [
+  ["lying", "lying down"],
+  ["plugdown", "standing, its plug at the bottom"],
+  ["plugup", "standing, its plug at the top"],
+];
+export const standing = (look) => !!look.stand && look.stand !== "lying";
 export const COVERS = [
   ["ascii", "characters"],
   ["green", "characters, green"],
@@ -96,6 +107,56 @@ export function styleCover(src, style) {
   return out;
 }
 
+/** Draws an upright picture into the lying-down screen at (x, y), turned a
+ * quarter so the hub standing as `stand` shows it upright (as playerlook.rs
+ * turn() does): it then takes pic.height x pic.width there. */
+function place(g, pic, x, y, stand) {
+  if (!stand || stand === "lying") return g.drawImage(pic, x, y);
+  g.save();
+  if (stand === "plugdown") {
+    g.translate(x + pic.height, y);
+    g.rotate(Math.PI / 2);
+  } else {
+    g.translate(x, y + pic.width);
+    g.rotate(-Math.PI / 2);
+  }
+  g.drawImage(pic, 0, 0);
+  g.restore();
+}
+
+/** The lying-down screen (320 x 170) on a canvas the hub's standing shape
+ * (170 x 320), as you see it with the hub on its side. */
+export function showStanding(g, screen, stand) {
+  g.save();
+  if (stand === "plugdown") {
+    g.translate(0, 320);
+    g.rotate(-Math.PI / 2);
+  } else {
+    g.translate(170, 0);
+    g.rotate(Math.PI / 2);
+  }
+  g.drawImage(screen, 0, 0);
+  g.restore();
+}
+
+/** A letter is about 0.62 of its size wide (playerlook.rs word_size) */
+const wordSize = (word, w, max, min) => Math.max(min, Math.min(max, Math.floor((w - 4) / (Math.max(1, [...word].length) * 0.62))));
+
+/** Title and artist as upright words, one to a line (playerlook.rs upright_words) */
+function uprightWords(song, font, w, h, title, artist) {
+  const c = new OffscreenCanvas(w, h), g = c.getContext("2d");
+  const split = (s) => s.split(" ").filter(Boolean);
+  const words = [...split(song.title).map((t) => [t, wordSize(t, w, 22, 10), title]), ["", 6], ...split(song.artist).map((t) => [t, wordSize(t, w, 13, 9), artist])];
+  let y = 4;
+  for (const [word, size, colour] of words) {
+    const lh = size + Math.floor(size / 3);
+    if (y + lh > h) break;
+    if (word) g.drawImage(inked(textGreys(word, w, lh, size, font, false), w, lh, colour), 0, y);
+    y += lh;
+  }
+  return c;
+}
+
 /** Text as the hub gets it: 4 greys, drawn at 4x and averaged */
 export function textGreys(text, w, h, size, font, centre) {
   const K = 4, c = new OffscreenCanvas(w * K, h * K), g = c.getContext("2d");
@@ -162,11 +223,15 @@ export function drawPlayer(g, look, np) {
   g.beginPath();
   g.roundRect(4, 4, SIDE, SIDE, 8);
   g.clip();
-  g.drawImage(cover, 4, 4);
+  place(g, cover, 4, 4, look.stand);
   g.restore();
   const white = [255, 255, 255], soft = [170, 210, 190];
   const text = (key, s, x, y, w, h, size, centre, colour) => g.drawImage(memo(key, () => inked(textGreys(s, w, h, size, look.font, centre), w, h, colour)), x, y);
-  if (look.layout === "strip") {
+  if (look.layout === "words" && standing(look)) {
+    // the strip is a column down one side, 60 wide and 320 tall
+    const col = memo(`w|${song.title}|${song.artist}|${look.font}`, () => uprightWords(song, look.font, 60, 320, white, soft));
+    place(g, col, 0, 110, look.stand);
+  } else if (look.layout === "strip" || look.layout === "words") {
     text(`s1|${song.title}|${look.font}`, song.title, 0, 110, 320, 34, 24, true, white);
     text(`s2|${song.artist}|${look.font}`, song.artist, 0, 146, 320, 22, 14, true, soft);
   } else {

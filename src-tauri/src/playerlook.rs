@@ -20,6 +20,22 @@ pub enum Layout {
     /// big, centred title and artist in the bottom strip; the top boxes blank
     #[default]
     Strip,
+    /// standing up: title and artist as upright words, one to a line, in the
+    /// strip (lying down it's the same as Strip)
+    Words,
+}
+
+/// How the hub sits. The hub never turns its player page, so standing up
+/// hubtty turns the cover and the words it sends instead.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Stand {
+    #[default]
+    Lying,
+    /// on its side with its own plug at the bottom: the cover lands bottom left
+    Plugdown,
+    /// on its side with its own plug at the top: the cover lands top right
+    Plugup,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
@@ -65,6 +81,63 @@ pub struct PlayerLook {
     pub cover: CoverStyle,
     #[serde(default)]
     pub font: Font,
+    #[serde(default)]
+    pub stand: Stand,
+    /// send no song length, in case the hub then leaves out its own bar and
+    /// times (which stay sideways when it stands)
+    #[serde(default)]
+    pub hide_time: bool,
+}
+
+/// Turns an upright picture (w x h, `bpp` bytes a pixel) a quarter, so the
+/// hub standing as `stand` shows it upright. The result is h wide and w tall.
+/// Lying down it comes back as it is.
+pub fn turn(src: &[u8], w: usize, h: usize, bpp: usize, stand: Stand) -> Vec<u8> {
+    if stand == Stand::Lying {
+        return src.to_vec();
+    }
+    let mut out = vec![0u8; src.len()];
+    for y in 0..w {
+        for x in 0..h {
+            // (x, y) in the result comes from (sx, sy) in the source
+            let (sx, sy) = match stand {
+                Stand::Plugdown => (y, h - 1 - x),
+                _ => (w - 1 - y, x),
+            };
+            let (o, i) = ((y * h + x) * bpp, (sy * w + sx) * bpp);
+            out[o..o + bpp].copy_from_slice(&src[i..i + bpp]);
+        }
+    }
+    out
+}
+
+/// How big a word can be in a column `w` px wide: a letter is about 0.62 of
+/// its size wide; kept between `min` and `max`.
+pub fn word_size(word: &str, w: usize, max: usize, min: usize) -> usize {
+    let n = word.chars().count().max(1) as f32;
+    ((w as f32 - 4.0) / (n * 0.62)).floor().clamp(min as f32, max as f32) as usize
+}
+
+/// Title and artist as upright words, one to a line, top down, in a column
+/// w x h (greys from `text`: the word, its width and height, its size).
+pub fn upright_words(title: &str, artist: &str, w: usize, h: usize, mut text: impl FnMut(&str, usize, usize, usize) -> Vec<u8>) -> Vec<u8> {
+    let mut parts: Vec<(usize, Vec<u8>)> = Vec::new();
+    let mut y = 4;
+    let lines = title.split_whitespace().map(|word| (word, word_size(word, w, 22, 10)));
+    let gap = std::iter::once(("", 6));
+    let by = artist.split_whitespace().map(|word| (word, word_size(word, w, 13, 9)));
+    for (word, size) in lines.chain(gap).chain(by) {
+        let lh = size + size / 3;
+        if y + lh > h {
+            break;
+        }
+        if !word.is_empty() {
+            parts.push((y, text(word, w, lh, size)));
+        }
+        y += lh;
+    }
+    let refs: Vec<(usize, &[u8])> = parts.iter().map(|(t, g)| (*t, g.as_slice())).collect();
+    stack(w, h, &refs)
 }
 
 const GREEN: [f32; 3] = [51.0, 255.0, 153.0];
@@ -359,9 +432,35 @@ mod tests {
     }
 
     #[test]
+    fn turning_matches_how_the_hub_stands() {
+        // 3 x 2, top row 1 2 3, bottom row 4 5 6
+        let src = [1, 2, 3, 4, 5, 6];
+        // plug down (photo, 2026-12-04): the landscape's top is the hub's
+        // left and its left is the hub's bottom
+        assert_eq!(turn(&src, 3, 2, 1, Stand::Plugdown), vec![4, 1, 5, 2, 6, 3]);
+        assert_eq!(turn(&src, 3, 2, 1, Stand::Plugup), vec![3, 6, 2, 5, 1, 4]);
+        assert_eq!(turn(&src, 3, 2, 1, Stand::Lying), src.to_vec());
+        // one way, then the other, gives the picture back
+        assert_eq!(turn(&turn(&src, 3, 2, 1, Stand::Plugdown), 2, 3, 1, Stand::Plugup), src.to_vec());
+    }
+
+    #[test]
+    fn upright_words_go_one_to_a_line() {
+        assert_eq!(word_size("CITY", 60, 22, 10), 22);
+        assert_eq!(word_size("EVERYTHING", 60, 22, 10), 10);
+        let mut seen = Vec::new();
+        let g = upright_words("Midnight City", "M83", 60, 320, |w, cw, lh, size| {
+            seen.push((w.to_string(), size));
+            vec![1; cw * lh]
+        });
+        assert_eq!(g.len(), 60 * 320);
+        assert_eq!(seen.iter().map(|(w, _)| w.as_str()).collect::<Vec<_>>(), ["Midnight", "City", "M83"]);
+    }
+
+    #[test]
     fn look_reads_old_and_partial_settings() {
         let l: PlayerLook = serde_json::from_str("{}").unwrap();
-        assert_eq!(l, PlayerLook { layout: Layout::Strip, cover: CoverStyle::Ascii, font: Font::Mono });
+        assert_eq!(l, PlayerLook { layout: Layout::Strip, cover: CoverStyle::Ascii, font: Font::Mono, stand: Stand::Lying, hide_time: false });
         let l: PlayerLook = serde_json::from_str(r#"{"cover":"dots"}"#).unwrap();
         assert_eq!(l.cover, CoverStyle::Dots);
     }

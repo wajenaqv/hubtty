@@ -114,6 +114,10 @@ Output reports, 250 bytes including the report ID:
 
 9 bytes: `state u8` (0 nothing, 1 paused, 2 playing), `position_ms u32`, `length_ms u32`.
 
+The hub draws its own progress bar and the two times from these. With `length_ms` 0 it draws neither (tried on 1.3.2, 2026-12-04); hubtty's "leave them out" sends 0 for both.
+
+**Standing up**, the player page is NOT turned (unlike a 170 × 320 face): the hub draws it lying down, so on its side everything is sideways, the bar running up the screen (photos, 2026-12-04). hubtty turns the cover and the strip's picture itself (`playerlook::turn`); with the hub's own plug at the bottom the cover lands bottom left and the strip is a 60 × 320 column down the right side.
+
 ### Kind 0x12: a line of text, as a picture
 
 The hub draws no text of its own: each line comes as a picture of 2-bit greys (0 black to 3 full), 4 pixels a byte, the leftmost in the top bits, rows of `ceil(width / 4)` bytes. Line 1 is the title (196 x 28), 2 the artist (196 x 16), 3 a lyric line (320 x 60, hubtty sends none). Each report: `line u8`, `first row u8`, `rows u8`, `width u16`, then the rows (as many as fit in 232 bytes: 4 for a 196-wide line). HM Monitor drew the text at 4x with GDI and averaged each 4 x 4 block.

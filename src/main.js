@@ -290,12 +290,18 @@ function panel(id) {
     ${hubLink}`;
   }
   if (id === "player") {
-    const pl = playerLook();
-    const cards = (key, list) => `<div class="cards">${list.map(([v, label]) => `<button class="card" data-player="${key}" data-v="${v}" aria-pressed="${pl[key] === v}"><canvas width="320" height="170"></canvas>${label}</button>`).join("")}</div>`;
+    const pl = playerLook(), up = playerpreview.standing(pl);
+    const shape = up ? 'width="170" height="320"' : 'width="320" height="170"';
+    const cards = (key, list) => `<div class="cards${up ? " standing" : ""}">${list.map(([v, label]) => `<button class="card" data-player="${key}" data-v="${v}" aria-pressed="${pl[key] === v}"><canvas ${shape}></canvas>${label}</button>`).join("")}</div>`;
     return `<p class="lead">What's playing on this computer (Spotify, a browser, any player Windows knows about), drawn by the hub with the cover and letters hubtty sends it.</p>
-    ${big()}
-    <h2>layout</h2>${cards("layout", playerpreview.LAYOUTS)}
-    <p class="note">The hub puts the cover top left and the title and artist in two short strips at the top; it also has a wide strip at the bottom. "Big text at the bottom" leaves the top strips empty.</p>
+    ${big(shape, up ? "standing" : "")}
+    <h2>the hub</h2>
+    <div class="row"><span>it sits</span>${choice("pstand", playerpreview.STANDS, pl.stand || "lying")}</div>
+    ${up ? `<p class="note">The hub never turns its player page, so hubtty turns the cover and the words instead. The hub's own bar and times stay on their side.</p>` : ""}
+    <div class="row"><span>its bar and times</span>${choice("ptime", [["show", "show them"], ["hide", "leave them out"]], pl.hide_time ? "hide" : "show")}</div>
+    <p class="note">"Leave them out" sends the hub no song length, and the hub then draws no bar or times. Standing up, that leaves only upright things.</p>
+    <h2>layout</h2>${cards("layout", up ? playerpreview.STAND_LAYOUTS : playerpreview.LAYOUTS)}
+    <p class="note">${up ? "Standing, the hub's wide strip is a column down one side, beside the cover. Upright words fill it a word to a line; along the edge keeps the text lying down, like a book's spine." : "The hub puts the cover top left and the title and artist in two short strips at the top; it also has a wide strip at the bottom. \"Big text at the bottom\" leaves the top strips empty."}</p>
     <h2>cover</h2>${cards("cover", playerpreview.COVERS)}
     <h2>font</h2>${cards("font", playerpreview.FONTS)}
     <p class="note">The hub colours the text itself: hubtty picks the letters, not their colour.</p>
@@ -370,7 +376,13 @@ function render() {
       saveFace();
       drawFace();
       if (key === "style") render();
-    } else if (key === "spectrum_style") changeLook((l) => (l.spectrum_style = +v));
+    } else if (key === "pstand") {
+      // standing offers its own layouts: upright words unless it was along the edge
+      const was = playerLook().layout, up = v !== "lying";
+      const layout = up ? (was === "strip" ? "strip" : "words") : was === "words" ? "strip" : was;
+      setPlayerLook({ stand: v, layout }).then(render);
+    } else if (key === "ptime") setPlayerLook({ hide_time: v === "hide" });
+    else if (key === "spectrum_style") changeLook((l) => (l.spectrum_style = +v));
     else if (key === "dim") G.dim = +v;
     else if (key === "fit") {
       G.fit = v;
@@ -381,17 +393,9 @@ function render() {
     }
     updatePanel();
   })));
-  $$("[data-player]").forEach((b) => b.addEventListener("click", async () => {
-    const look = { ...playerLook(), [b.dataset.player]: b.dataset.v };
-    lookPending = look;
+  $$("[data-player]").forEach((b) => b.addEventListener("click", () => {
     $$(`[data-player="${b.dataset.player}"]`).forEach((x) => x.setAttribute("aria-pressed", x === b));
-    try {
-      await call("set_player_look", { look });
-      await refresh();
-    } catch (e) {
-      note(String(e));
-    }
-    lookPending = null;
+    setPlayerLook({ [b.dataset.player]: b.dataset.v });
   }));
   $$("[data-digits]").forEach((b) => b.addEventListener("click", () => {
     F.style = b.dataset.digits;
@@ -644,9 +648,31 @@ $("#u-go").addEventListener("click", (e) => call(e.target.dataset.act).then(refr
 $("#s-autostart").addEventListener("click", (e) => call("set_autostart", { on: e.target.getAttribute("aria-pressed") !== "true" }).then(refresh));
 $$("[data-opt]").forEach((b) => b.addEventListener("click", () => call("set_option", { name: b.dataset.opt, on: b.getAttribute("aria-pressed") !== "true" }).then(refresh)));
 
+/** Changes the player's look; it goes to the hub straight away */
+async function setPlayerLook(change) {
+  const look = { ...playerLook(), ...change };
+  lookPending = look;
+  try {
+    await call("set_player_look", { look });
+    await refresh();
+  } catch (e) {
+    note(String(e));
+  }
+  lookPending = null;
+}
+
 // ---------- drawing ----------
+const lying = new OffscreenCanvas(320, 170);
 /** A page the hub draws itself: only what's behind it is ours. */
 function drawStock(g, p, step, ms, dressed) {
+  // a standing-shaped canvas (the player standing up): drawn lying down as the
+  // hub does, then turned the way you see the hub on its side
+  if (g.canvas.width === 170) {
+    const l = lying.getContext("2d");
+    drawStock(l, p, step, ms, dressed);
+    playerpreview.showStanding(g, lying, (dressed ?? playerLook()).stand);
+    return;
+  }
   const l = look();
   const frames = animFrames();
   if (p.bg && l && l.background & p.bg && frames.length) g.putImageData(frames[step % frames.length], 0, 0);
