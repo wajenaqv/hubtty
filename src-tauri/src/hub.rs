@@ -57,6 +57,10 @@ struct State {
     info: Option<Info>,
     page: Option<u8>,
     available_pages: u16,
+    /// the page hubtty last put on the hub (a send, "show now", the tray)
+    wanted: Option<u8>,
+    /// when hubtty last put that page back by itself (keep_page)
+    restored_at: Option<Instant>,
     gif: Option<GifJob>,
     progress: Option<Progress>,
     log: VecDeque<String>,
@@ -243,12 +247,55 @@ impl Hub {
 
     pub fn switch_page(&self, page: u8) -> Result<(), String> {
         if self.send(CMD_PAGE, &[page]) {
-            self.state.lock().unwrap().page = Some(page);
+            let mut s = self.state.lock().unwrap();
+            s.page = Some(page);
+            s.wanted = Some(page);
+            drop(s); // logging locks the state too
             self.log(format!("show {}", page_name(page)));
             Ok(())
         } else {
             Err("The hub isn't connected.".into())
         }
+    }
+
+    /// Whether the hub is on another page than the one hubtty put there, in a
+    /// way hubtty should undo: the hub woke up with the computer (it then
+    /// starts on its first page). Only while tilting is off: with it on, the
+    /// person tilting changes the page, and hubtty leaves that alone.
+    fn should_put_back(s: &State) -> Option<u8> {
+        let (want, now) = (s.wanted?, s.page?);
+        let busy = s.gif.is_some() || s.progress.as_ref().is_some_and(|p| p.state == "sending");
+        let look = s.config.as_deref().and_then(crate::look::read)?;
+        (want != now && !busy && !look.tilt && look.pages & (1 << want) != 0).then_some(want)
+    }
+
+    /// Puts the page hubtty last showed back, 2 s after the hub left it. At
+    /// most once every 30 s, so a page the hub won't show (the face while no
+    /// status reports arrive) doesn't bounce back and forth.
+    fn keep_page(&self) {
+        {
+            let mut s = self.state.lock().unwrap();
+            if Self::should_put_back(&s).is_none() || s.restored_at.is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
+                return;
+            }
+            s.restored_at = Some(Instant::now());
+        }
+        let hub = self.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_secs(2));
+            let (want, was) = {
+                let s = hub.state.lock().unwrap();
+                match Self::should_put_back(&s) {
+                    Some(w) => (w, s.page.unwrap_or(0)),
+                    None => return, // back already, or something changed
+                }
+            };
+            hub.log(format!("the hub went to {} by itself: back to {}", page_name(was), page_name(want)));
+            let _ = hub.switch_page(want);
+            // ask which page is showing, to see that it stayed
+            thread::sleep(Duration::from_millis(500));
+            hub.send(CMD_PAGE, &[0]);
+        });
     }
 
     // ---------- the serial thread ----------
@@ -299,6 +346,7 @@ impl Hub {
         let mut reader = FrameReader::default();
         let mut buf = [0u8; 4096];
         let mut last_hello = Instant::now();
+        let mut last_page_ask = Instant::now();
         loop {
             // A read returns as soon as the hub sends anything, or after the
             // timeout. Windows runs one operation at a time on this port, so a
@@ -326,6 +374,14 @@ impl Hub {
             if self.state.lock().unwrap().info.is_none() && last_hello.elapsed() > Duration::from_secs(3) {
                 self.send(CMD_HELLO, &[]);
                 last_hello = Instant::now();
+            }
+            // now and then, which page is showing (keep_page puts hubtty's back
+            // if the hub moved off it by itself)
+            if last_page_ask.elapsed() > Duration::from_secs(15) && !uploading() {
+                if self.state.lock().unwrap().wanted.is_some() {
+                    self.send(CMD_PAGE, &[0]);
+                }
+                last_page_ask = Instant::now();
             }
             self.gif_tick();
         }
@@ -385,9 +441,12 @@ impl Hub {
                 }
             }
             CMD_PAGE => {
-                let mut s = self.state.lock().unwrap();
-                s.page = Some(p[0]);
-                s.available_pages = u16_at(p, 1);
+                {
+                    let mut s = self.state.lock().unwrap();
+                    s.page = Some(p[0]);
+                    s.available_pages = u16_at(p, 1);
+                }
+                self.keep_page();
             }
             CMD_GIF_DATA => self.gif_data_request(u32_at(p, 0) as usize, u16_at(p, 4) as usize),
             CMD_GIF_STATUS => self.gif_status(p[0], u32_at(p, 1), u32_at(p, 5), u32_at(p, 9)),
@@ -698,6 +757,38 @@ pub fn page_name(page: u8) -> &'static str {
         PAGE_ANSWERS => "answers",
         PAGE_PLAYER => "player",
         _ => "page",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A hub on `page` after hubtty showed `wanted`, tilting on or off.
+    fn state(wanted: u8, page: u8, tilt: bool) -> State {
+        let mut cfg = crate::look::tests::sample(); // pages 2-7 on, tilt on
+        let m = crate::look::find_marker(&cfg).unwrap();
+        cfg[m - 1] = tilt as u8;
+        State { wanted: Some(wanted), page: Some(page), config: Some(cfg), ..Default::default() }
+    }
+
+    #[test]
+    fn puts_the_page_back_only_with_tilting_off() {
+        // woke on the animation with the face wanted: back to the face
+        assert_eq!(Hub::should_put_back(&state(PAGE_FACE, PAGE_GIF, false)), Some(PAGE_FACE));
+        // tilting on: the person moved it, leave it
+        assert_eq!(Hub::should_put_back(&state(PAGE_FACE, PAGE_GIF, true)), None);
+        // already there
+        assert_eq!(Hub::should_put_back(&state(PAGE_FACE, PAGE_FACE, false)), None);
+        // the wanted page is switched off in the tilt list
+        let mut s = state(PAGE_FACE, PAGE_GIF, false);
+        let m = crate::look::find_marker(s.config.as_ref().unwrap()).unwrap();
+        s.config.as_mut().unwrap()[m + 1] &= !(1 << PAGE_FACE);
+        assert_eq!(Hub::should_put_back(&s), None);
+        // during an upload
+        let mut s = state(PAGE_FACE, PAGE_GIF, false);
+        s.progress = Some(Progress { what: "face".into(), done: 0, total: 1, state: "sending".into() });
+        assert_eq!(Hub::should_put_back(&s), None);
     }
 }
 

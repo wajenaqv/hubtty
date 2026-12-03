@@ -114,11 +114,11 @@ pub fn apply(cfg: &mut [u8], look: &Look) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A made-up blob with the same layout as the hub's.
-    fn sample() -> Vec<u8> {
+    pub(crate) fn sample() -> Vec<u8> {
         let mut c = vec![1, 0x80 | BG_POWER, 0, 2, 0, 50, 1, 0, 0, 0, 0, 0, 2, 9, 1, 0, 0];
         c.extend(std::iter::repeat_n(0x11, 40)); // EQ and the rest
         c.extend([0, 1, 0, 1]); // load power, branch light, power style, tilt
